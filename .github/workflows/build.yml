@@ -46,7 +46,7 @@ jobs:
 
     steps:
       - name: Checkout this project
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: pzl8-nss
 
@@ -69,7 +69,7 @@ jobs:
           sudo timedatectl set-timezone "$TZ" || true
 
       - name: Checkout OpenWrt ${{ env.OPENWRT_REF }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: openwrt/openwrt
           ref: ${{ env.OPENWRT_REF }}
@@ -280,18 +280,23 @@ jobs:
           } > release-notes.md
           cat release-notes.md
 
+      - name: Collect firmware for artifacts and releases
+        run: |
+          shopt -s nullglob
+          upgrades=("$FIRMWARE"/*-sysupgrade.bin)
+          if (( ${#upgrades[@]} == 0 )); then
+            echo "::error::Missing sysupgrade firmware in $FIRMWARE"
+            exit 1
+          fi
+          mkdir firmware
+          cp "$FIRMWARE"/*.{bin,ubi,fit,itb,manifest} "$FIRMWARE/sha256sums" build-info.txt firmware/
+
       - name: Upload images
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cmcc_pz-l8-nss_${{ env.DATE }}
-          path: |
-            ${{ env.FIRMWARE }}/*.bin
-            ${{ env.FIRMWARE }}/*.ubi
-            ${{ env.FIRMWARE }}/*.fit
-            ${{ env.FIRMWARE }}/*.manifest
-            ${{ env.FIRMWARE }}/sha256sums
-            build-info.txt
+          path: firmware/
           if-no-files-found: error
 
       # Every green build of main gets a release, because run artifacts expire
@@ -303,24 +308,18 @@ jobs:
           (github.event_name == 'push' ||
            (github.event_name == 'workflow_dispatch' &&
             github.event.inputs.make_release == 'true'))
-        uses: softprops/action-gh-release@v3.0.3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: build-${{ env.DATE }}
           name: CMCC PZ-L8 NSS ${{ env.DATE }}
           body_path: release-notes.md
           make_latest: true
-          files: |
-            ${{ env.FIRMWARE }}/*-sysupgrade.bin
-            ${{ env.FIRMWARE }}/*-factory.ubi
-            ${{ env.FIRMWARE }}/*-uboot-recovery*.fit
-            ${{ env.FIRMWARE }}/*-initramfs-uImage.itb
-            ${{ env.FIRMWARE }}/*.manifest
-            ${{ env.FIRMWARE }}/sha256sums
+          files: firmware/*
           fail_on_unmatched_files: true
 
       - name: Upload build log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-logs
           path: |
