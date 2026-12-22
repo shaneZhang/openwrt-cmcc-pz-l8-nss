@@ -1,0 +1,12 @@
+--- a/src/init/ssdk_dts.c
++++ b/src/init/ssdk_dts.c
+@@ -628,6 +628,8 @@ static struct device_node *ssdk_dt_get_mdio_node(a_uint32_t dev_id)
+ 	if (reg_mode == HSL_REG_LOCAL_BUS) {
+ 		mdio_node = of_find_compatible_node(NULL, NULL, "qcom,ipq40xx-mdio");
+ 		if (!mdio_node)
+ 			mdio_node = of_find_compatible_node(NULL, NULL, "qcom,qca-mdio");
++		if (!mdio_node)
++			mdio_node = of_find_compatible_node(NULL, NULL, "qcom,ipq5018-mdio");
+ 	} else
+ 		mdio_node = of_find_compatible_node(NULL, NULL, "virtual,mdio-gpio");
+ 

@@ -1,0 +1,37 @@
+--- /dev/null
++++ b/include/linux/of_gpio.h
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Compatibility shim for qca-ssdk on Linux 7.3, which removed the legacy
++ * <linux/of_gpio.h> interface.  Keep of_get_named_gpio() working on top of
++ * the descriptor API so the optional reset/interrupt GPIO properties in the
++ * vendor DT bindings still resolve.
++ */
++#ifndef _LINUX_OF_GPIO_H
++#define _LINUX_OF_GPIO_H
++
++#include <linux/gpio.h>
++#include <linux/gpio/consumer.h>
++#include <linux/of.h>
++
++static inline int of_get_named_gpio(const struct device_node *np,
++				    const char *propname, int index)
++{
++	struct gpio_desc *desc;
++	int gpio;
++
++	if (!np)
++		return -ENODEV;
++
++	desc = fwnode_gpiod_get_index(of_fwnode_handle((struct device_node *)np),
++				      propname, index, GPIOD_ASIS, propname);
++	if (IS_ERR(desc))
++		return PTR_ERR(desc);
++
++	gpio = desc_to_gpio(desc);
++	gpiod_put(desc);
++	return gpio;
++}
++
++#endif /* _LINUX_OF_GPIO_H */

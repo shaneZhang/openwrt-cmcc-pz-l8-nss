@@ -1,4 +1,12 @@
 #!/bin/sh
 /etc/init.d/nss-offload enable
 /etc/init.d/nss-ecm enable
+if [ -x /etc/init.d/prplmesh ]; then
+	/etc/init.d/prplmesh enable
+fi
+# EasyMesh defaults are shipped in /etc/config/prplmesh; make sure it is on.
+uci -q get prplmesh.config.enabled >/dev/null && {
+	uci set prplmesh.config.enabled='1'
+	uci commit prplmesh
+}
 exit 0

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Hardware MESH / WPS button: start Wi-Fi EasyMesh pairing.
+# /etc/rc.button/wps invokes every executable in /etc/rc.wps on release.
+# Start WPS PBC on the local APs (for onboarding a peer) and ask prplMesh
+# controller to run WPS onboarding. Return 1 so 40-wps_ap still runs as a
+# fallback if prplMesh is stopped.
+
+logger -t pzl8-mesh "MESH/WPS button: starting EasyMesh pairing"
+
+if [ -x /usr/libexec/prplmesh/bin/beerocks_cli ]; then
+	(
+		sleep 1
+		if [ -d /tmp/beerocks ]; then
+			/usr/libexec/prplmesh/bin/beerocks_cli -c bml_wps_onboarding \
+				>/tmp/prplmesh_wps.log 2>&1
+		fi
+	) &
+fi
+
+# Make sure every hostapd AP accepts WPS PBC right now. The standard
+# 40-wps_ap script also does this; doing it here covers a stopped prplMesh.
+for obj in $(ubus -S list 'hostapd.*' 2>/dev/null); do
+	ubus -S call "$obj" wps_start >/dev/null 2>&1
+done
+
+exit 1

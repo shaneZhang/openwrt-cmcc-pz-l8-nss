@@ -1,0 +1,66 @@
+--- a/frontends/include/ecm_front_end_common.h
++++ b/frontends/include/ecm_front_end_common.h
+@@ -27,6 +27,7 @@
+ #endif
+ 
+ #define ECM_FRONT_END_SYSCTL_PATH "/net/ecm"
++#define ECM_TFTP_PORT 69
+ #define ECM_FRONT_END_FAIL_REASON_SHIFT 15
+ 
+ /*
+--- a/frontends/cmn/ecm_ipv4.c
++++ b/frontends/cmn/ecm_ipv4.c
+@@ -1832,7 +1832,7 @@ static unsigned int ecm_ipv4_pppoe_bridge_process(struct net_device *out,
+ 	struct ecm_tracker_ip_header ip_hdr;
+ 	unsigned int result = NF_ACCEPT;
+ 	struct pppoe_hdr *ph = pppoe_hdr(skb);
+-	uint16_t ppp_proto = *(uint16_t *)ph->tag;
++	uint16_t ppp_proto = *(uint16_t *)(ph + 1);
+ 	uint32_t encap_header_len = 0;
+ 
+ 	ppp_proto = ntohs(ppp_proto);
+--- a/frontends/cmn/ecm_ipv6.c
++++ b/frontends/cmn/ecm_ipv6.c
+@@ -1938,7 +1938,7 @@ static unsigned int ecm_ipv6_pppoe_bridge_process(struct net_device *out,
+ 	struct ecm_tracker_ip_header ip_hdr;
+ 	unsigned int result = NF_ACCEPT;
+ 	struct pppoe_hdr *ph = pppoe_hdr(skb);
+-	uint16_t ppp_proto = *(uint16_t *)ph->tag;
++	uint16_t ppp_proto = *(uint16_t *)(ph + 1);
+ 	uint32_t encap_header_len = 0;
+ 
+ 	ppp_proto = ntohs(ppp_proto);
+--- a/frontends/cmn/ecm_ported_ipv4.c
++++ b/frontends/cmn/ecm_ported_ipv4.c
+@@ -336,7 +336,7 @@ static unsigned int ecm_ported_ipv4_process(struct net_device *out,
+ 			src_port = src_port_nat = dest_port;
+ 		}
+ #endif
+-		if (ct && nfct_help(ct) && (dest_port == TFTP_PORT)) {
++		if (ct && nfct_help(ct) && (dest_port == ECM_TFTP_PORT)) {
+ 			DEBUG_TRACE("%px: Connection has helper but protocol is TFTP, it can be accelerated\n", ct);
+ 			flags |= ECM_FRONT_END_ENGINE_FLAG_CAN_ACCEL;
+ 		}
+--- a/frontends/cmn/ecm_ported_ipv6.c
++++ b/frontends/cmn/ecm_ported_ipv6.c
+@@ -368,7 +368,7 @@ static unsigned int ecm_ported_ipv6_process(struct net_device *out,
+ 			src_port = src_port_nat = dest_port;
+ 		}
+ #endif
+-		if (ct && nfct_help(ct) && (dest_port == TFTP_PORT)) {
++		if (ct && nfct_help(ct) && (dest_port == ECM_TFTP_PORT)) {
+ 			DEBUG_TRACE("%px: Connection has helper but protocol is TFTP, it can be accelerated\n", ct);
+ 			flags |= ECM_FRONT_END_ENGINE_FLAG_CAN_ACCEL;
+ 		}
+--- a/ecm_conntrack_notifier.c
++++ b/ecm_conntrack_notifier.c
+@@ -552,7 +552,9 @@ int ecm_conntrack_notifier_init(struct dentry *dentry)
+ 	nf_conntrack_unregister_notifier(&init_net);
+ #endif
+ 
++#ifdef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
+ init_cleanup_1:
++#endif
+ 	ecm_debugfs_remove_recursive(ecm_conntrack_notifier_dentry);
+ 	unregister_sysctl_table(ecm_conntrack_notifier_ctl_table_header);
+ 	return -1;

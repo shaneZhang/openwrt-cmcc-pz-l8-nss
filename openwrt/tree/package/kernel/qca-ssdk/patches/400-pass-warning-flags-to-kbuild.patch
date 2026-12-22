@@ -1,0 +1,11 @@
+--- a/Makefile.modules
++++ b/Makefile.modules
+@@ -1,7 +1,7 @@
+ ####################################################################
+ # 			Add All Local Flags
+ ####################################################################
+-ccflags-y += $(LNX_LOCAL_CFLAGS)
++ccflags-y += $(LNX_LOCAL_CFLAGS) $(filter-out -I%,$(EXTRA_CFLAGS)) -Wno-unused-function -Wno-unused-variable -Wno-unused-const-variable
+ 
+ ####################################################################
+ # 			Build Object List

@@ -200,13 +200,14 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  void fib_del_ifaddr(struct in_ifaddr *, struct in_ifaddr *);
 --- a/net/bridge/br_private.h
 +++ b/net/bridge/br_private.h
-@@ -2345,4 +2345,6 @@ void br_do_suppress_nd(struct sk_buff *s
- 		       u16 vid, struct net_bridge_port *p, struct nd_msg *msg);
- struct nd_msg *br_is_nd_neigh_msg(const struct sk_buff *skb, struct nd_msg *m);
+@@ -2389,4 +2389,6 @@
+ struct nd_msg *br_is_nd_neigh_msg(struct sk_buff *skb);
  bool br_is_neigh_suppress_enabled(const struct net_bridge_port *p, u16 vid);
+ bool br_is_neigh_forward_grat_enabled(const struct net_bridge_port *p, u16 vid);
+-#endif
 +#define __br_get(__hook, __default, __args ...) \
 +		(__hook ? (__hook(__args)) : (__default)) /* QCA NSS ECM support */
- #endif
++#endif
 --- a/net/8021q/vlan_core.c
 +++ b/net/8021q/vlan_core.c
 @@ -72,6 +72,28 @@ bool vlan_do_receive(struct sk_buff **sk
@@ -619,19 +620,19 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  		    !memcmp(lladdr, neigh->ha, dev->addr_len))
  			lladdr = neigh->ha;
  	} else {
-@@ -1509,8 +1534,11 @@ out:
- 		neigh_update_gc_list(neigh);
+@@ -1553,8 +1553,11 @@
  	if (managed_update)
  		neigh_update_managed_list(neigh);
+ 
 -	if (notify)
 +	if (notify) {
- 		neigh_update_notify(neigh, nlmsg_pid);
+ 		call_netevent_notifiers(NETEVENT_NEIGH_UPDATE, neigh);
 +		atomic_notifier_call_chain(&neigh_mac_update_notifier_list, 0,
 +					   (struct neigh_mac_update *)&nmu); /* QCA NSS ECM support */
-+    }
++	}
+ 
  	trace_neigh_update_done(neigh, err);
  	return err;
- }
 --- a/net/ipv4/fib_trie.c
 +++ b/net/ipv4/fib_trie.c
 @@ -1190,6 +1190,9 @@ static int fib_insert_alias(struct trie
@@ -928,25 +929,25 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  #undef XASSIGN
 --- a/net/ipv4/ip_gre.c
 +++ b/net/ipv4/ip_gre.c
-@@ -691,6 +691,8 @@ static netdev_tx_t ipgre_xmit(struct sk_
- 					      tunnel->parms.o_flags)))
+@@ -691,6 +691,8 @@
+ 	if (gre_handle_offloads(skb, test_bit(IP_TUNNEL_CSUM_BIT, flags)))
  		goto free_skb;
  
 +	skb->skb_iif = dev->ifindex;
 +
- 	__gre_xmit(skb, dev, tnl_params, skb->protocol);
+ 	__gre_xmit(skb, dev, tnl_params, skb->protocol, flags);
  	return NETDEV_TX_OK;
  
-@@ -775,6 +777,8 @@ static netdev_tx_t gre_tap_xmit(struct s
+@@ -779,6 +781,8 @@
+ 
  	if (skb_cow_head(skb, dev->needed_headroom))
  		goto free_skb;
- 
-+	skb->skb_iif = dev->ifindex;
 +
- 	__gre_xmit(skb, dev, &tunnel->parms.iph, htons(ETH_P_TEB));
- 	return NETDEV_TX_OK;
++	skb->skb_iif = dev->ifindex;
  
-@@ -1386,6 +1390,7 @@ static void ipgre_tap_setup(struct net_d
+ 	__gre_xmit(skb, dev, &tunnel->parms.iph, htons(ETH_P_TEB), flags);
+ 	return NETDEV_TX_OK;
+@@ -1393,6 +1397,7 @@
  	dev->netdev_ops	= &gre_tap_netdev_ops;
  	dev->priv_flags &= ~IFF_TX_SKB_SHARING;
  	dev->priv_flags	|= IFF_LIVE_ADDR_CHANGE;

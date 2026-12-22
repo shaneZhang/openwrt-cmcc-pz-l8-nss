@@ -1,5 +1,5 @@
 #!/bin/bash
-# Turn a clean OpenWrt v25.12.5 checkout into a buildable pz-l8 NSS tree.
+# Turn a clean OpenWrt 7.3 (qualcommax-7.3) checkout into a buildable pz-l8 NSS tree.
 #
 # Usage:  scripts/setup.sh /path/to/openwrt
 #
@@ -26,10 +26,11 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
 # ---------------------------------------------------------------- 1. base version
 if [ -d "$OW/.git" ]; then
-    have=$(git -C "$OW" describe --tags --exact-match 2>/dev/null || echo "unknown")
+    have=$(git -C "$OW" rev-parse --short HEAD 2>/dev/null || echo "unknown")
     say "OpenWrt base: $have"
-    if [ "$have" != "v25.12.5" ]; then
-        echo "WARNING: this project is developed against v25.12.5."
+    if [ "$(git -C "$OW" rev-parse HEAD 2>/dev/null)" != "906d7fc459735f993b49a68d73c6994ba87685b4" ]; then
+        echo "WARNING: this project is developed against 906d7fc459735f993b49a68d73c6994ba87685b4"
+        echo "         (Linux 7.3 qualcommax testing-kernel branch of JuliusBairaktaris/openwrt-ppe-nss)."
         echo "         Patch 1 is a plain diff and will likely fail elsewhere."
     fi
 fi
@@ -67,21 +68,27 @@ echo "feeds updated and installed"
 # scripts/feeds deletes a feed directory that is not yet a checkout before it
 # clones into it.  After an update they are simply copied again.
 say "Adding patches to packages from other feeds"
-( cd "$HERE/openwrt/feeds" && find . -type f -print0 |
-  while IFS= read -r -d '' f; do
-      install -Dm644 "$f" "$OW/feeds/${f#./}"
-      echo "  feeds/${f#./}"
-  done )
+if [ -d "$HERE/openwrt/feeds" ]; then
+    ( cd "$HERE/openwrt/feeds" && find . -type f -print0 |
+      while IFS= read -r -d '' f; do
+          install -Dm644 "$f" "$OW/feeds/${f#./}"
+          echo "  feeds/${f#./}"
+      done )
+else
+    echo "  (none)"
+fi
 
 # ---------------------------------------------------------------- 6. rootfs overlay
 say "Installing the rootfs overlay"
 mkdir -p "$OW/files"
 cp -a "$HERE/files/." "$OW/files/"
 find "$OW/files" -type f | sed "s|$OW/|  |"
-# init scripts must stay executable through the image build
-chmod +x "$OW"/files/etc/init.d/* 2>/dev/null || true
+# init scripts, WPS/button hooks and uci-defaults must stay executable
+chmod +x "$OW"/files/etc/init.d/* "$OW"/files/etc/rc.wps/* "$OW"/files/etc/uci-defaults/* 2>/dev/null || true
 # rpcd runs these as programs; a 644 plugin never registers its ubus object
 chmod +x "$OW"/files/usr/libexec/rpcd/* 2>/dev/null || true
+# root password shadow must not be world readable after checkout
+chmod 600 "$OW"/files/etc/shadow 2>/dev/null || true
 
 # ---------------------------------------------------------------- 7. config
 # An existing .config is someone's menuconfig session and is left alone.

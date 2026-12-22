@@ -1,24 +1,46 @@
-# CMCC PZ-L8 — OpenWrt with QSDK NSS hardware offload
+# CMCC PZ-L8 — Linux 7.3 + QSDK NSS high-performance AP / Wi-Fi EasyMesh firmware
 
 [中文](README.md) | **English**
 
-Qualcomm NSS hardware offload for the CMCC PZ-L8 (IPQ5018 + QCA8337 + QCN6122)
-on an **unmodified OpenWrt 25.12.5 baseline** (kernel 6.12.94, aarch64). Every
-driver comes straight from Qualcomm's own QSDK 14.0 sources rather than a
-vendor SDK fork.
+This branch moves the CMCC PZ-L8 (IPQ5018 + QCA8337 + QCN6122) to OpenWrt's
+**Linux 7.3 qualcommax testing-kernel branch** (Linux **7.3.10**, aarch64) while
+keeping Qualcomm's QSDK 14 NSS closed-source hardware offload. The OpenWrt base
+is pinned to `JuliusBairaktaris/openwrt-ppe-nss` branch `qualcommax-7.3`,
+commit `906d7fc459735f993b49a68d73c6994ba87685b4`.
 
-Wired forwarding and **both radios** run inside the NSS cores; the packets never
-reach Linux.
+Changes in this firmware:
 
-Every green build of `main` publishes a [Release](../../releases) with four
-files:
+- **Linux 7.3.10**: `KERNEL_PATCHVER:=7.3`, with the `qca-ssdk` +
+  `qca-nss-dp` data plane and the QSDK `qca-nss-drv` / `qca-nss-ecm` offload
+  retained; ath11k keeps its NSS wifili offload patch, refreshed for 7.3.
+- **AP mode**: all Ethernet ports (LAN1-3 + WAN via eth0/eth1) are bridged into
+  `br-lan` with static management IP **192.168.77.1/24** and no gateway. No
+  WAN, DHCP server, DNS, firewall, UPnP, WireGuard, PPP/PPPoE, SQM or package
+  manager UI is built.
+- **Wi-Fi EasyMesh**: `prplmesh` (Multi-AP Controller + Agent) uses `br-lan` as
+  wired backhaul and `wlan0`/`wlan1` as the 2.4/5 GHz AP interfaces. Its
+  `use_explicit_bss_profiles` option is `0`, so it reads credentials directly
+  from `/etc/config/wireless`; changing SSID/password in LuCI keeps EasyMesh
+  in sync.
+- **Hardware MESH / WPS button**: the `wps` GPIO34 key runs OpenWrt's standard
+  `/etc/rc.button/wps`; a new `/etc/rc.wps/30-pzl8-easymesh` hook starts local
+  WPS PBC and calls the prplMesh controller's
+  `beerocks_cli -c bml_wps_onboarding` to initiate pairing. The reset button
+  keeps OpenWrt's normal reset/recovery behaviour.
+- **Slim image**: LuCI (Chinese) + uhttpd + SSH + Wi-Fi + NSS + prplMesh and
+  the status diagnostics stay; USB, ext4/loop, DHCP/DNS, firewall, UPnP,
+  WireGuard and PPP are removed; LuCI and the apk package-manager app stay. The 256 MB NSS
+  pbuf tuning and `vm.min_free_kbytes=8192` are kept.
+- **Access**: LuCI `http://192.168.77.1` (set a static 192.168.77.x address on
+  the client — there is no DHCP server); SSH `root@192.168.77.1`, root password
+  `15810499872`.
 
-| file | use |
-|---|---|
-| `*-squashfs-sysupgrade.bin` | upgrading a router already running OpenWrt: `sysupgrade -n` |
-| `*-uboot-recovery.fit` | the U-Boot web recovery at `192.168.10.10` — **the only file that page accepts** |
-| `*-squashfs-factory.ubi` | a forced `sysupgrade -n -F` from a vendor image, which writes it with `ubiformat` |
-| `*-initramfs-uImage.itb` | boots from RAM without touching flash |
+Every green build of `main` publishes a [Release](../../releases) with the
+sysupgrade, U-Boot recovery FIT, factory UBI and initramfs images.
+
+> The benchmark and OEM-baseline sections below were measured on the earlier
+> **6.12** baseline of this project; the 7.3 AP/EasyMesh firmware uses the same
+> QSDK NSS drivers and board parameters.
 
 ---
 
@@ -161,7 +183,7 @@ A few things only the genuine OEM could settle:
 
 ## Flashing
 
-The default LAN address is **192.168.10.1**.
+The management address is **192.168.77.1** (connect a client with a static 192.168.77.x address; this AP mode image has no DHCP server).
 
 **Already running OpenWrt** — `sysupgrade -n <image>-squashfs-sysupgrade.bin`
 
@@ -195,7 +217,7 @@ that ID — `fmsh.c` carries only FM25S01A (`0xE4`) and FM25S01BI3 (`0xd4`) — 
 the flash is not detected at all on a V2 board.
 
 This build carries the entry:
-`openwrt/tree/target/linux/generic/pending-6.12/440-mtd-spinand-add-support-for-FudanMicro-FM25LS01.patch`
+`openwrt/tree/target/linux/generic/pending-7.3/440-mtd-spinand-add-support-for-FudanMicro-FM25LS01.patch`
 (ID `0xA5`, 2048-byte pages, 128-byte OOB, 64 pages per block, 1024 blocks). It
 lives in `pending-` rather than `backport-` because it is not upstream. Worth
 knowing: `fmsh.c` is not a stock kernel file either — OpenWrt adds it through
@@ -237,10 +259,10 @@ A fresh flash is connectable without going through LuCI first.
 
 | | SSID | channel | width |
 |---|---|---|---|
-| 2.4 GHz | `PZ-L8-2G-XXXX` | auto (ACS) | asks for HE40, usually settles at 20 MHz |
-| 5 GHz | `PZ-L8-5G-XXXX` | 36 | **HE160 (160 MHz)** |
+| 2.4 GHz | `PZ-L8-XXXX` | auto (ACS) | asks for HE40, usually settles at 20 MHz |
+| 5 GHz | `PZ-L8-XXXX` | 36 | **HE160 (160 MHz)** |
 
-Encryption `psk2+ccmp`, key `pzl8test2026`. `XXXX` is the last two bytes of this
+Encryption `psk2+ccmp`, key `15810499872` (2.4G and 5G use separate SSIDs with band steering off: `PZ-L8-XXXX` for 2.4G and `PZ-L8-XXXX-5G` for 5G). `XXXX` is the last two bytes of this
 board's MAC, uppercase and unseparated, appended on first boot by
 `/etc/uci-defaults/97-pzl8-wifi-ssid` — the same naming the vendor image uses, so
 two boards running this image do not collide. Rename them to anything; that
@@ -297,33 +319,11 @@ default.**
 
 ---
 
-## Full cone NAT
+## Removed routing features
 
-Images built by CI carry
-[openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone):
-SONiC's fullcone NAT kernel patch ported to OpenWrt, with nftables, fw4 and LuCI
-support. **It is off by default**, and turning it on takes two switches:
-
-1. under Network → Firewall → General Settings, tick **Fullcone NAT** — the
-   global gate;
-2. edit the wan zone and tick **Fullcone NAT** in its General Settings (it only
-   appears while the zone masquerades).
-
-Or:
-
-```sh
-uci set firewall.@defaults[0].fullcone='1'
-uci set firewall.@zone[1].fullcone='1'
-uci commit firewall && /etc/init.d/firewall restart
-```
-
-Connections are still accelerated by NSS with it on (ECM `accel_mode=2`), and
-wired download holds at 949 Mbit/s, the same as with it off. **Connections that
-already existed when it was turned on are not affected**: NAT is decided when a
-connection is set up, and one already handed to NSS survives even a conntrack
-flush, so reboot once after enabling it. Restricting it to some protocols,
-the rules it generates and its known limitations are in that project's own
-README.
+This AP/EasyMesh image no longer includes SONiC fullcone NAT, firewall4,
+DHCP/DNS, UPnP, PPP/PPPoE, WireGuard or SQM; LuCI and the apk package-manager app are kept.
+Use the older router branch if you need them.
 
 ---
 
@@ -454,7 +454,7 @@ build tree. The server merges **every** `.lmo` for the requested language in
 - macvlan for WAN multi-dial, **accelerated** — the interfaces must be
   `option mode 'private'`, which is the only mode ECM takes; see
   [docs/FINDINGS.md](docs/FINDINGS.md)
-- Full cone NAT, off by default and still accelerated by NSS when on — see above
+- AP mode / EasyMesh managed through LuCI and the hardware MESH/WPS button
 - Status LEDs, WAN DHCP, LuCI (in Chinese), sysupgrade
 
 ## Known limitations
@@ -521,60 +521,17 @@ The U-Boot recovery FIT is built by CI from the same factory image it publishes,
 and **the build fails if it grows past the bootloader's 32 MiB limit** — better a
 failed build than a file that is rejected at the one moment it is needed.
 
-CI also clones [luci-theme-argon](https://github.com/jerrykuku/luci-theme-argon)
-into `package/` and builds it in. It is **not** in OpenWrt's luci feed — at the
-v25.12.5 pin that feed carries bootstrap, material, openwrt and openwrt-2020 and
-nothing else — so putting `CONFIG_PACKAGE_luci-theme-argon=y` in the seed
-achieves nothing on its own: any tree without the package has defconfig
-**silently drop it**, and the image builds fine without the theme.
-
-This happens **in CI only, not in `setup.sh`**: that script's job is applying
-this project to a tree, and a local build should not reach out to a third-party
-repository it was never asked about. To have it locally, fetch it yourself:
-
-```sh
-git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon \
-    openwrt/package/luci-theme-argon
-cd openwrt && make menuconfig     # tick it under LuCI → Themes
-```
-
-It tracks master rather than a pinned commit, so the commit each build actually
-used is recorded in `build-info.txt` as `argon_commit` — "latest" is not an
-answer to "which one is in this image".
-
-Installing it does not switch to it. Pick it under System → Language and
-Interface, or:
-
-```sh
-uci set luci.main.mediaurlbase='/luci-static/argon'
-uci commit luci
-```
-
-CI also runs [openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone)'s
-own `add_sonic_fullcone.sh` after `setup.sh`, which puts the fullcone NAT kernel,
-libnftnl, nftables and fw4 patches and the LuCI options into the tree. It is
-CI-only like Argon and tracks master the same way, with the commit each build
-used recorded in `build-info.txt` as `fullcone_commit`. That script skips
-anything it cannot place and still exits 0, so the workflow requires it to
-report `0 skipped` and fails the build otherwise — an image that claims fullcone
-NAT and has none is worse than a failed build.
-
-To have it locally, run it after `setup.sh` and before building:
-
-```sh
-cd openwrt
-curl -sSL https://raw.githubusercontent.com/mufeng05/openwrt-sonic-fullcone/master/add_sonic_fullcone.sh | bash
-```
-
-**A tree that has been built before needs a full rebuild after adding it**
-(`make clean && make -j$(nproc)`). Patch 984 inserts a member in the middle of
-`struct nf_conn`, which moves every member after it, and an out-of-tree module
-such as ECM that is not rebuilt reads the wrong fields.
+CI builds against `JuliusBairaktaris/openwrt-ppe-nss` branch
+`qualcommax-7.3` at commit
+`906d7fc459735f993b49a68d73c6994ba87685b4` (Linux 7.3.10), and no longer
+installs Argon or fullcone NAT. `setup.sh` applies the project patches, feeds,
+rootfs overlay and slim AP/EasyMesh configuration.
 
 ### Locally
 
 ```sh
-git clone https://github.com/openwrt/openwrt -b v25.12.5
+git clone https://github.com/JuliusBairaktaris/openwrt-ppe-nss -b qualcommax-7.3 openwrt
+git -C openwrt checkout 906d7fc459735f993b49a68d73c6994ba87685b4
 git clone https://github.com/mufeng05/openwrt-cmcc-pz-l8-nss pzl8-nss
 pzl8-nss/scripts/setup.sh ./openwrt
 cd openwrt && make -j$(nproc)

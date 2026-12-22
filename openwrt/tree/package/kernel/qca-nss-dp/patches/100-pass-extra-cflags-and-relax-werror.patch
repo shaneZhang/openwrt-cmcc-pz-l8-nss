@@ -1,0 +1,10 @@
+--- a/Makefile
++++ b/Makefile
+@@ -119,5 +119,6 @@
+ endif
+ 
+ ccflags-y += $(NSS_DP_INCLUDE)
+-ccflags-y += -Wall -Werror
++ccflags-y += $(EXTRA_CFLAGS)
++ccflags-y += -Wall -Wno-error
+ ccflags-y += -DEDMA_DEBUG_LEVEL=2

@@ -1,0 +1,14 @@
+--- a/src/fal/fal_mib.c
++++ b/src/fal/fal_mib.c
+@@ -539,8 +539,10 @@ fal_mib_port_flush_counters(a_uint32_t dev_id, fal_port_t port_id )
+     sw_error_t rv;
+ 
+     FAL_API_LOCK;
+     rv = _fal_mib_port_flush_counters(dev_id, port_id);
+-    memset(&g_mibcounter[dev_id][port_id], 0, sizeof(fal_mib_counter_t));
++    if (dev_id < SW_MAX_NR_DEV && g_mibcounter[dev_id] &&
++        FAL_PORT_ID_VALUE(port_id) < SW_MAX_NR_PORT)
++        memset(&g_mibcounter[dev_id][FAL_PORT_ID_VALUE(port_id)], 0, sizeof(fal_mib_counter_t));
+     FAL_API_UNLOCK;
+     return rv;
+ }

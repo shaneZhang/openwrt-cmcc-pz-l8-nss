@@ -1,0 +1,68 @@
+--- a/nss_dp_main.c
++++ b/nss_dp_main.c
+@@ -496,9 +496,16 @@
+ {
+ 	struct nss_dp_dev *dp_priv;
+ 	struct netdev_rx_queue *rxqueue;
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0))
++	rps_tag_ptr q_tag_ptr, sock_tag_ptr;
++	struct rps_sock_flow_table *sock_flow_table;
++	struct rps_dev_flow *flow_table;
++	struct rps_dev_flow *rxflow;
++#else
+ 	struct rps_sock_flow_table *sock_flow_table;
+ 	struct rps_dev_flow_table *flow_table;
+ 	struct rps_dev_flow *rxflow;
++#endif
+ 	struct sk_buff *skb = (struct sk_buff *)_skb;
+ 	uint16_t index;
+ 	uint32_t hash;
+@@ -517,8 +524,29 @@
+ 	if (skb_rx_queue_recorded(skb)) {
+ 		index = skb_get_rx_queue(skb);
+ 		rxqueue += index;
++	}
++
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0))
++	q_tag_ptr = READ_ONCE(rxqueue->rps_flow_table);
++	if (!q_tag_ptr) {
++		netdev_dbg(netdev, "RX queue RPS flow table not found\n");
++		return -EINVAL;
+ 	}
+ 
++	hash = skb_get_hash(skb);
++	flow_table = rps_tag_to_table(q_tag_ptr);
++	rxflow = &flow_table[hash & rps_tag_to_mask(q_tag_ptr)];
++	rxcpu = (uint32_t)rxflow->cpu;
++
++	sock_tag_ptr = READ_ONCE(net_hotdata.rps_sock_flow_table);
++	if (!sock_tag_ptr) {
++		netdev_dbg(netdev, "Global RPS flow table not found\n");
++		return -EINVAL;
++	}
++	sock_flow_table = rps_tag_to_table(sock_tag_ptr);
++	rfscpu = READ_ONCE(sock_flow_table[hash & rps_tag_to_mask(sock_tag_ptr)].ent);
++	rfscpu &= net_hotdata.rps_cpu_mask;
++#else
+ 	flow_table = rcu_dereference(rxqueue->rps_flow_table);
+ 	if (!flow_table) {
+ 		netdev_dbg(netdev, "RX queue RPS flow table not found\n");
+@@ -546,6 +574,7 @@
+ #else
+ 	rfscpu &= rps_cpu_mask;
+ #endif
++#endif
+ 	if (rxcpu == rfscpu)
+ 		return 0;
+ 
+@@ -1093,7 +1122,9 @@
+ 
+ static struct platform_driver nss_dp_drv = {
+ 	.probe = nss_dp_probe,
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0))
++	.remove = nss_dp_remove,
++#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
+ 	.remove_new = nss_dp_remove,
+ #else
+ 	.remove = nss_dp_remove,

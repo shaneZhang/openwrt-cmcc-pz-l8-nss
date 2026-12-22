@@ -1,12 +1,36 @@
-# CMCC PZ-L8 — 带 QSDK NSS 硬件卸载的 OpenWrt
+# CMCC PZ-L8 — Linux 7.3 + QSDK NSS 的高性能 AP / EasyMesh 固件
 
 **中文** | [English](README.en.md)
 
-在**未修改的 OpenWrt 25.12.5 基线**（内核 6.12.94，aarch64）上为 CMCC PZ-L8
-（IPQ5018 + QCA8337 + QCN6122）启用高通 NSS 硬件卸载。所有驱动直接取自高通官方
-的 QSDK 14.0 源码，而不是某个厂商 SDK 分支。
+在 OpenWrt 官方的 **Linux 7.3 qualcommax 测试内核分支**（7.3.10，aarch64）上为
+CMCC PZ-L8（IPQ5018 + QCA8337 + QCN6122）保留高通 QSDK 14 NSS 闭源硬件卸载。
+构建基线固定在 `JuliusBairaktaris/openwrt-ppe-nss` 分支 `qualcommax-7.3` 的
+`906d7fc459735f993b49a68d73c6994ba87685b4`，并把受支持的内核版本推进到 7.3.10。
 
-有线和**两个射频**的转发都在 NSS 核内完成，包不进 Linux。
+已完成的改造：
+
+- **Linux 7.3.10**：`qualcommax` 目标默认使用 `KERNEL_PATCHVER:=7.3`，保留
+  ipq50xx 的 `qca-ssdk` + `qca-nss-dp` 数据平面与 `qca-nss-drv` / `qca-nss-ecm`
+  卸载；ath11k 继续使用 NSS wifili 卸载补丁，内核安全/网络补丁按 7.3 重新落位。
+- **AP 模式**：eth0/eth1 全部桥接进 `br-lan`（LAN1-3 + WAN 都是接入端口），
+  静态管理地址 **192.168.77.1/24**，不设置网关；不构建/不启动 WAN、DHCP
+  服务、DNS、防火墙、UPnP、WireGuard、PPP/PPPoE、SQM 等路由功能。
+- **EasyMesh**：集成 `prplmesh`（Multi-AP Controller + Agent），有线回程使用
+  `br-lan`；2.4G/5G AP 网络接口固定为 `wlan0` / `wlan1`。`prplmesh` 配置为
+  `use_explicit_bss_profiles '0'`，直接读取 `/etc/config/wireless`，所以在
+  LuCI 里改 Wi-Fi 名称/密码不会和 EasyMesh 配置脱节。
+- **硬件 MESH / WPS 按钮**：设备树中的 `wps` 键（GPIO34）仍走标准 OpenWrt
+  `/etc/rc.button/wps`，新增 `/etc/rc.wps/30-pzl8-easymesh` 在按键释放时触发
+  EasyMesh 配对：启动本地 hostapd WPS PBC，并调用 prplMesh 控制器
+  `beerocks_cli -c bml_wps_onboarding`。另一个 reset 键保持 OpenWrt 原生
+  短按重启/长按恢复出厂行为。
+- **精简**：默认镜像保留 HTTPS/HTTP 管理（uhttpd + LuCI 中文）、SSH、2.4G/5G
+  Wi-Fi、NSS、prplMesh 与诊断页；去掉 USB、ext4/loop、DHCP/DNS、防火墙、
+  UPnP、WireGuard、PPP 等路由功能，保留 LuCI 包管理器应用（apk）便于按需装包。内存配置沿用 256 MB 板子的
+  NSS pbuf 与 `vm.min_free_kbytes=8192` 调优。
+- **登录**：LuCI `http://192.168.77.1`（本机需设置 192.168.77.x 静态地址，
+  因为 AP 固件不提供 DHCP 服务）；SSH `root@192.168.77.1`，root 密码保持
+  `15810499872`。
 
 `main` 上每次构建成功都会发一个 [Release](../../releases)，含四个文件：
 
@@ -16,6 +40,10 @@
 | `*-uboot-recovery.fit` | `192.168.10.10` 的 U-Boot 网页恢复——**那个页面唯一接受的文件** |
 | `*-squashfs-factory.ubi` | 从厂商固件强制 `sysupgrade -n -F`（对面用 `ubiformat` 写） |
 | `*-initramfs-uImage.itb` | 从内存启动，不碰 flash |
+
+> 下面「实机实测 / 原厂固件基线」等章节是项目在 **6.12 基线**上积累的硬件与
+> NSS 数据；7.3 AP/EasyMesh 构建沿用同一套 QSDK NSS 驱动与硬件参数，功能验证见
+> 本文末尾的 7.3 说明。
 
 ---
 
@@ -129,7 +157,7 @@ SPF11.4_CSU2，内核 4.4.60、**32 位**。原厂默认不开 SSH，为取基�
 
 ## 刷机
 
-默认 LAN 地址是 **192.168.10.1**。
+管理地址是 **192.168.77.1**（网线直连时电脑需设置 192.168.77.x 静态地址，本固件 AP 模式不提供 DHCP）。
 
 **已经在跑 OpenWrt** —— `sysupgrade -n <image>-squashfs-sysupgrade.bin`
 
@@ -160,7 +188,7 @@ F50D1G41LB。主线内核和 OpenWrt 25.12.5 都不认这颗的 ID——`fmsh.c`
 FM25S01A（`0xE4`）和 FM25S01BI3（`0xd4`），所以 V2 板子上闪存根本认不出来。
 
 本构建带了这一条：
-`openwrt/tree/target/linux/generic/pending-6.12/440-mtd-spinand-add-support-for-FudanMicro-FM25LS01.patch`
+`openwrt/tree/target/linux/generic/pending-7.3/440-mtd-spinand-add-support-for-FudanMicro-FM25LS01.patch`
 （ID `0xA5`，2048 字节页 / 128 字节 OOB / 64 页每块 / 1024 块）。放 `pending-`
 而不是 `backport-`，因为它还没进主线。顺带一提，`fmsh.c` 本身也不是内核自带的，
 是 OpenWrt 的两个 generic backport（401、435）加进去的。
@@ -193,10 +221,10 @@ bootloader 写的 UBI（`-74 EUCLEAN`）。8 是补丁作者在自己 V2 板子�
 
 | | SSID | 信道 | 带宽 |
 |---|---|---|---|
-| 2.4 GHz | `PZ-L8-2G-XXXX` | 自动（ACS） | 申请 HE40，通常落在 20 MHz |
-| 5 GHz | `PZ-L8-5G-XXXX` | 36 | **HE160（160 MHz）** |
+| 2.4 GHz | `PZ-L8-XXXX` | 自动（ACS） | 申请 HE40，通常落在 20 MHz |
+| 5 GHz | `PZ-L8-XXXX` | 36 | **HE160（160 MHz）** |
 
-加密 `psk2+ccmp`，密钥 `pzl8test2026`。`XXXX` 是本机 MAC 的后两字节（大写、无
+加密 `psk2+ccmp`，密钥 `15810499872`（2.4G 与 5G 使用不同 SSID，关闭双频合一/band steering：2.4G 为 `PZ-L8-XXXX`，5G 为 `PZ-L8-XXXX-5G`）。`XXXX` 是本机 MAC 的后两字节（大写、无
 分隔），首次启动时由 `/etc/uci-defaults/97-pzl8-wifi-ssid` 补上——和原厂固件同一
 套命名方式，这样两块板子跑同一个镜像不会撞名。改成别的名字随意：那个脚本只动
 它还认得出是出厂默认的名字。
@@ -247,27 +275,9 @@ uci commit wireless && wifi reload
 
 ---
 
-## 全锥形 NAT
+## 已移除的路由功能
 
-CI 构建的镜像带有 [openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone)：
-把 SONiC 的 fullcone NAT 内核补丁移植到 OpenWrt，连同 nftables、fw4 和 LuCI 的支持。
-**默认关闭**，开启分两步：
-
-1. 「网络 → 防火墙 → 常规设置」勾选「全锥形 NAT」，这是全局总开关；
-2. 编辑 wan 区域，在「常规设置」里勾选「全锥形 NAT」（区域开着 IP 动态伪装才会出现）。
-
-或者：
-
-```sh
-uci set firewall.@defaults[0].fullcone='1'
-uci set firewall.@zone[1].fullcone='1'
-uci commit firewall && /etc/init.d/firewall restart
-```
-
-开启后连接照常由 NSS 加速（ECM `accel_mode=2`），有线下行 949 Mbit/s，与关闭时
-相同。**开启之前已经建立的连接不受影响**：NAT 在连接建立时就定了，已经交给 NSS 的
-连接连清空 conntrack 都撤不回来，所以开启后重启一次最稳妥。只对部分协议开启、生成的
-规则、已知限制，见项目自己的 README。
+本 AP/EasyMesh 镜像不再包含全锥形 NAT、防火墙、DHCP/DNS、UPnP、PPP/PPPoE、WireGuard、SQM 等路由功能；保留 LuCI、SSH 和 LuCI 包管理器（apk），默认管理地址 `192.168.77.1`。
 
 ---
 
@@ -434,53 +444,13 @@ artifact 附在构建上，但 artifact 会过期，release 不会。Pull reques
 U-Boot 恢复 FIT 由 CI 用同一次构建出的 factory 镜像现做，并且**超过 bootloader
 的 32 MiB 上限就让构建失败**——与其发布一个到用的时候才被拒的文件，不如当场报错。
 
-CI 还会 clone [luci-theme-argon](https://github.com/jerrykuku/luci-theme-argon)
-到 `package/` 并编进镜像。它**不在** OpenWrt 的 luci 源里——v25.12.5 锁定的那个
-revision 只有 bootstrap / material / openwrt / openwrt-2020——所以在种子配置里写
-`CONFIG_PACKAGE_luci-theme-argon=y` 没有用：任何没有这个包的树上，defconfig 都会
-**静默丢掉**它，镜像照样编出来，只是没有主题。
-
-这一步**只在 CI 里做，不在 `setup.sh`**：那个脚本的职责是把本项目应用到一棵树上，
-本地构建不该去联网 clone 一个你没要求的第三方仓库。本地也想要就自己来：
-
-```sh
-git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon \
-    openwrt/package/luci-theme-argon
-cd openwrt && make menuconfig     # LuCI → Themes 里勾上
-```
-
-跟的是 master、不锁 commit，所以每次构建实际用的那个提交记在 `build-info.txt`
-的 `argon_commit` 里——「最新」回答不了「这个镜像里装的是哪个」。
-
-装上之后主题不会自动切换，在「系统 → 语言和界面」里选，或者：
-
-```sh
-uci set luci.main.mediaurlbase='/luci-static/argon'
-uci commit luci
-```
-
-CI 还会在 `setup.sh` 之后运行 [openwrt-sonic-fullcone](https://github.com/mufeng05/openwrt-sonic-fullcone)
-自带的 `add_sonic_fullcone.sh`，把全锥形 NAT 的内核、libnftnl、nftables、fw4 补丁和
-LuCI 选项放进源码树。和 Argon 一样只在 CI 里做、跟 master，实际用的提交记在
-`build-info.txt` 的 `fullcone_commit` 里。那个脚本遇到放不进去的补丁只会跳过、照样
-返回成功，所以 workflow 要求它报告 `0 skipped`，否则让构建失败——镜像号称带全锥形
-NAT 而实际没有，比构建失败更糟。
-
-本地也想要，在 `setup.sh` 之后、编译之前执行：
-
-```sh
-cd openwrt
-curl -sSL https://raw.githubusercontent.com/mufeng05/openwrt-sonic-fullcone/master/add_sonic_fullcone.sh | bash
-```
-
-**已经编译过的树，加进来之后要整个重编**（`make clean && make -j$(nproc)`）。984
-补丁在 `struct nf_conn` 中间插了一个成员，排在后面的成员偏移全都变了，ECM 这类树外
-模块不跟着重编，读到的就是错位的字段。
+CI 直接使用 `JuliusBairaktaris/openwrt-ppe-nss` 的 `qualcommax-7.3` 分支（固定 commit `906d7fc459735f993b49a68d73c6994ba87685b4`，Linux 7.3.10），不额外安装 Argon 或 fullcone NAT；`setup.sh` 负责应用本项目补丁、feeds、rootfs 覆盖层和精简配置。
 
 ### 本地
 
 ```sh
-git clone https://github.com/openwrt/openwrt -b v25.12.5
+git clone https://github.com/JuliusBairaktaris/openwrt-ppe-nss -b qualcommax-7.3 openwrt
+git -C openwrt checkout 906d7fc459735f993b49a68d73c6994ba87685b4
 git clone https://github.com/mufeng05/openwrt-cmcc-pz-l8-nss pzl8-nss
 pzl8-nss/scripts/setup.sh ./openwrt
 cd openwrt && make -j$(nproc)

@@ -1,0 +1,20 @@
+--- a/src/sal/sd/linux/uk_interface/sw_api_ks_ioctl.c
++++ b/src/sal/sd/linux/uk_interface/sw_api_ks_ioctl.c
+@@ -56,7 +56,7 @@ switch_close(struct inode * inode, struct file * file);
+ #endif
+ 
+ 
+-#ifdef KVER32      //for linux3.2
++#if defined(KVER32) || (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0))
+ static long
+ switch_ioctl(struct file * file, unsigned int cmd, unsigned long arg);
+ #else
+@@ -270,7 +270,7 @@ out:
+     return rv;
+ }
+ 
+-#ifdef KVER32
++#if defined(KVER32) || (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0))
+ static long
+ switch_ioctl(struct file * file, unsigned int cmd, unsigned long arg)
+ #else

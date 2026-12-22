@@ -1,33 +1,12 @@
-# Shipped by this build. Stock OpenWrt leaves both radios disabled with an
-# SSID of "OpenWrt"; this comes up ready.
-#
-# The SSIDs below gain the board's own MAC suffix on first boot, from
-# /etc/uci-defaults/97-pzl8-wifi-ssid - PZ-L8-5G becomes PZ-L8-5G-8F79 or
-# whatever this board's MAC ends in, so two of them do not collide. Rename them
-# to anything you like; that script only touches a name it still recognises as
-# the shipped one.
-#
-# CHANGE THESE TWO BEFORE YOU RELY ON IT:
-#
-#   country  Set it to where the board actually is. This is not cosmetic:
-#            under the default world domain (country 00) the 5 GHz band is two
-#            separate 80 MHz regulatory blocks and no 160 MHz channel exists,
-#            so radio1 below would silently fall back to 80 MHz.
-#
-#   key      This image is published, so this key is public. Anyone who reads
-#            the repository can join a router still using it.
-#
-# 2.4 GHz uses ACS and asks for HE40 without `noscan`, which is what both
-# reference images do: hostapd picks the channel, and the 802.11 coexistence
-# scan decides whether 40 MHz is allowed. Where neighbours are dense it settles
-# at 20 MHz, which is correct and neighbourly. Setting `noscan '1'` holds 40 MHz
-# regardless - worth about +50 % here, at the cost of ignoring what 25 other
-# networks are asking for.
-#
-# 5 GHz is fixed at channel 36 / HE160. That segment covers DFS spectrum, so
-# hostapd runs a 62 s channel-availability check before the first beacon on
-# every boot, and radar can move it later. Both are the price of 160 MHz on
-# this board; HE80 removes them and costs about a third of the throughput.
+# Default wireless configuration for the PZ-L8 AP / EasyMesh firmware.
+# 2.4G and 5G have separate SSIDs (no dual-band unified/band-steering); both
+# radios are bridged into br-lan (management IP 192.168.77.1). The SSIDs gain
+# the board's MAC suffix on first boot (97-pzl8-wifi-ssid), becoming e.g.
+# PZ-L8-7571 (2.4G) and PZ-L8-7571-5G (5G).
+# Change the names/passwords through LuCI: Network -> Wireless, or with:
+#   uci set wireless.default_radio0.ssid='...'
+#   uci set wireless.default_radio1.ssid='...'
+#   uci commit wireless && wifi reload
 
 config wifi-device 'radio0'
 	option type 'mac80211'
@@ -42,9 +21,15 @@ config wifi-iface 'default_radio0'
 	option device 'radio0'
 	option network 'lan'
 	option mode 'ap'
-	option ssid 'PZ-L8-2G'
+	option ifname 'wlan0'
+	option ssid 'PZ-L8'
 	option encryption 'psk2+ccmp'
-	option key 'pzl8test2026'
+	option key '15810499872'
+	option ieee80211k '1'
+	option ieee80211v '1'
+	option ieee80211r '1'
+	option ft_over_ds '1'
+	option wps_pushbutton '1'
 
 config wifi-device 'radio1'
 	option type 'mac80211'
@@ -59,6 +44,12 @@ config wifi-iface 'default_radio1'
 	option device 'radio1'
 	option network 'lan'
 	option mode 'ap'
+	option ifname 'wlan1'
 	option ssid 'PZ-L8-5G'
 	option encryption 'psk2+ccmp'
-	option key 'pzl8test2026'
+	option key '15810499872'
+	option ieee80211k '1'
+	option ieee80211v '1'
+	option ieee80211r '1'
+	option ft_over_ds '1'
+	option wps_pushbutton '1'

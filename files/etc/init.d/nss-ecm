@@ -34,8 +34,13 @@ boot() {
 
 	# qca-mcs must be in place before ecm: ecm's multicast front end binds to
 	# it at init and silently loses multicast acceleration otherwise.
+	# Only load optional managers that are actually installed; the minimal
+	# AP image keeps NSS core + ECM + VLAN manager.
 	for m in qca-mcs qca-nss-pppoe qca-nss-vlan qca-nss-qdisc ecm; do
-		insmod $m 2>/dev/null || nss_log "insmod $m failed (continuing)"
+		[ -f "/lib/modules/$(uname -r)/$m.ko" ] || continue
+		mod=$(echo "$m" | tr '-' '_')
+		lsmod | grep -q "^$mod " && continue
+		insmod "$m" 2>/dev/null || nss_log "insmod $m failed (continuing)"
 	done
 
 	nss_log "ECM stack loaded: $(lsmod | awk 'NR>1{print $1}' | grep -cE 'nss|ecm|mcs') modules"

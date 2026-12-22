@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+
+/dts-v1/;
+
+#include "ipq5018.dtsi"
+#include "ipq5018-ess.dtsi"
+#include "ipq5018-qcn6122.dtsi"
+#include "ipq5018-nss.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	model = "CMCC PZ-L8";
+	compatible = "cmcc,pz-l8", "qcom,ipq5018";
+
+	aliases {
+		serial0 = &blsp1_uart1;
+		led-boot = &led_wan;
+		led-failsafe = &led_lan;
+		led-running = &led_wan;
+		led-upgrade = &led_lan;
+		label-mac-device = <&dp1>;
+	};
+
+	chosen {
+		bootargs-append = " root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=2M";
+		stdout-path = "serial0:115200n8";
+	};
+
+	keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&button_pins>;
+		pinctrl-names = "default";
+
+		reset-button {
+			label = "reset";
+			gpios = <&tlmm 33 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+		};
+
+		wps-button {
+			label = "wps";
+			gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		pinctrl-0 = <&led_pins>;
+		pinctrl-names = "default";
+
+		led_wan: led-0 {
+			gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			default-state = "off";
+		};
+
+		led_lan: led-1 {
+			gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_LAN;
+		};
+	};
+};
+
+&sleep_clk {
+	clock-frequency = <32000>;
+};
+
+&xo_board_clk {
+	clock-div = <4>;
+	clock-mult = <1>;
+};
+
+&blsp1_uart1 {
+	status = "okay";
+
+	pinctrl-0 = <&serial_0_pins>;
+	pinctrl-names = "default";
+};
+
+&crypto {
+	status = "okay";
+};
+
+&cryptobam {
+	status = "okay";
+};
+
+&prng {
+	status = "okay";
+};
+
+&qfprom {
+	status = "okay";
+};
+
+&qpic_bam {
+	status = "okay";
+};
+
+&qpic_nand {
+	pinctrl-0 = <&qpic_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	nand@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		nand-ecc-engine = <&qpic_nand>;
+		nand-bus-width = <8>;
+
+		partitions {
+			compatible = "qcom,smem-part";
+
+			partition-art {
+				label = "0:art";
+				read-only;
+
+				nvmem-layout {
+					compatible = "fixed-layout";
+					#address-cells = <1>;
+					#size-cells = <1>;
+
+					hw_mac_addr: mac-address@0 {
+						compatible = "mac-base";
+						reg = <0x0 0x6>;
+						#nvmem-cell-cells = <1>;
+					};
+				};
+			};
+		};
+	};
+};
+
+&switch {
+	status = "okay";
+
+	mdio-bus = <&mdio0>;
+	switch_mac_mode = <MAC_MODE_SGMII_CHANNEL0>;
+
+	/*
+	 * SerDes common-block reference clock.  ssdk_gcc_clock_init() reads
+	 * this string from the node literally named "ess-switch" and falls
+	 * back to INTERNAL_48MHZ when it is absent - which leaves the uniphy
+	 * SerDes running at the wrong reference, so the port6 <-> uniphy SGMII
+	 * segment never links even though both ends report a forced link up.
+	 * The vendor DT specifies internal_96MHz for this board.
+	 */
+	cmnblk_clk = "internal_96MHz";
+
+	qcom,port_phyinfo {
+		// MAC0 -> GE Phy --- MDI --- QCA8337 Phy4(Port5)
+		port@0 {
+			port_id = <1>;
+			mdiobus = <&mdio0>;
+			phy_address = <7>;
+		};
+
+		/*
+		 * MAC1 -> Uniphy --- SGMII --- QCA8337 SerDes(Port6)
+		 *
+		 * Deliberately no mdiobus here, matching the vendor DT.  With
+		 * one, ssdk associates MAC1 with that bus and probes it for a
+		 * PHY - it finds the QCA8337's internal PHY at address 0,
+		 * misreads the ID and configures the port as PHY-attached
+		 * (visible as "uniphy will output clock as 25000000Hz")
+		 * instead of the forced fixed link this SGMII segment is.
+		 */
+		port@1 {
+			port_id = <2>;
+			forced-speed = <1000>;
+			forced-duplex = <1>;
+		};
+	};
+};
+
+/*
+ * The external QCA8337 is driven by qca-ssdk as a second ESS device
+ * (device_id 1, which registers as swconfig "switch1"), the same way the
+ * vendor/NSS stack does it.
+ *
+ * It is deliberately NOT described as a mainline DSA switch: DSA inserts a
+ * 2-byte QCA tag at offset 12 of every frame on the CPU link.  The NSS
+ * firmware then reads 0x80xx as the ethertype, fails to parse L3 and
+ * exceptions 100% of the traffic to the host CPU (eth_rx_unknown_l3_protocol),
+ * and ECM cannot build an interface hierarchy over DSA user ports.  DSA also
+ * binds a single conduit, which left GMAC0/eth0 unused and forced LAN+WAN
+ * through eth1 alone - that is the "WAN cannot work if added" note that used
+ * to sit on port@5 here.
+ *
+ * With ssdk both CPU links stay plain untagged Ethernet, one per GMAC:
+ *   port5 --MDI---- IPQ5018 GE Phy -- GMAC0 -> eth0 -> br-lan   (VLAN 1)
+ *   port6 --SGMII-- uniphy          -- GMAC1 -> eth1 -> wan     (VLAN 2)
+ */
+&ess_instance {
+	num_devices = <2>;
+
+	ess_switch1: ess-switch1@1 {
+		device_id = <1>;
+		compatible = "qcom,ess-switch-qca83xx";
+		switch_access_mode = "mdio";
+		mdio-bus = <&mdio1>;
+
+		switch_cpu_bmp = <0x40>;	/* port 6                */
+		switch_lan_bmp = <0x0e>;	/* ports 1, 2, 3         */
+		switch_wan_bmp = <0x30>;	/* ports 4, 5            */
+
+		/* register/value pairs written verbatim at switch init */
+		qca,ar8327-initvals = <
+			0x04 0x07600000		/* PORT0_PAD_MODE  */
+			0x08 0x01000000		/* PORT5_PAD_MODE  */
+			0x0c 0x00000080		/* PORT6_PAD_MODE  */
+			0x10 0x002613a0		/* POWER_ON_STRAP  */
+			0xe4 0x000aa545		/* MAC_POWER_SEL   */
+			0xe0 0xc74164de		/* SGMII_CTRL      */
+			0x7c 0x0000004e		/* PORT0_STATUS: 1000M/full/rx+tx */
+			0x94 0x0000004e		/* PORT6_STATUS: 1000M/full/rx+tx */
+		>;
+
+		qcom,port_phyinfo {
+			// QCA8337 Port1 <- Phy0 -> LAN3
+			port@0 {
+				port_id = <1>;
+				phy_address = <0>;
+			};
+
+			// QCA8337 Port2 <- Phy1 -> LAN2
+			port@1 {
+				port_id = <2>;
+				phy_address = <1>;
+			};
+
+			// QCA8337 Port3 <- Phy2 -> LAN1
+			port@2 {
+				port_id = <3>;
+				phy_address = <2>;
+			};
+
+			// QCA8337 Port4 <- Phy3 -> WAN
+			port@3 {
+				port_id = <4>;
+				phy_address = <3>;
+			};
+		};
+	};
+};
+
+// MAC0 -> GE Phy
+&dp1 {
+	status = "okay";
+
+	nvmem-cells = <&hw_mac_addr 0>;
+	nvmem-cell-names = "mac-address";
+};
+
+// MAC1 -> SGMII
+&dp2 {
+	status = "okay";
+
+	nvmem-cells = <&hw_mac_addr 1>;
+	nvmem-cell-names = "mac-address";
+
+	fixed-link {
+		speed = <1000>;
+		full-duplex;
+	};
+};
+
+&mdio0 {
+	status = "okay";
+};
+
+// MAC0 -> GE Phy -> QCA8337 Phy4
+&ge_phy {
+	qcom,dac-preset-short-cable;
+};
+
+&mdio1 {
+	status = "okay";
+
+	pinctrl-0 = <&mdio1_pins>;
+	pinctrl-names = "default";
+	reset-gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
+
+	// QCA8337 Phy0 -> LAN3
+	qca8337_0: ethernet-phy@0 {
+		reg = <0>;
+	};
+
+	// QCA8337 Phy1 -> LAN2
+	qca8337_1: ethernet-phy@1 {
+		reg = <1>;
+	};
+
+	// QCA8337 Phy2 -> LAN1
+	qca8337_2: ethernet-phy@2 {
+		reg = <2>;
+	};
+
+	// QCA8337 Phy3 -> WAN
+	qca8337_3: ethernet-phy@3 {
+		reg = <3>;
+	};
+
+	// QCA8337 Phy4 -> IPQ5018 GE Phy
+	qca8337_4: ethernet-phy@4 {
+		reg = <4>;
+	};
+};
+
+&tlmm {
+	button_pins: button-state {
+		button-pins {
+			pins = "gpio34", "gpio33";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+
+	};
+
+	led_pins: led-state {
+		pins = "gpio35", "gpio30";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-down;
+	};
+
+	mdio1_pins: mdio-state {
+		mdc-pins {
+			pins = "gpio36";
+			function = "mdc";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+
+		mdio-pins {
+			pins = "gpio37";
+			function = "mdio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+	};
+
+	qpic_pins: qpic-state {
+		clock-pins {
+			pins = "gpio9";
+			function = "qspi_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		cs-pins {
+			pins = "gpio8";
+			function = "qspi_cs";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio4", "gpio5", "gpio6", "gpio7";
+			function = "qspi_data";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	serial_0_pins: uart0-state {
+		pins = "gpio28", "gpio29";
+		function = "blsp0_uart1";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	switch_reset_pins: switch-reset-state {
+		pins = "gpio26";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-down;
+	};
+};
+
+/*
+ * Upstream disables the radios here with the note that ath11k's memory use
+ * risks OOM on this 168 MB board. Re-enabled for this build: measured free
+ * memory with LuCI + the full NSS stack loaded is ~100 MB, and both radios
+ * already carry qcom,ath11k-fw-memory-mode = <1> (the low-memory profile).
+ * If OOM shows up in practice, flip these three back to "disabled".
+ */
+&q6v5_wcss {
+	status = "okay";
+};
+
+&wifi {
+	// IPQ5018
+	qcom,rproc = <&q6_wcss_pd1>;
+	qcom,userpd-subsys-name = "q6v5_wcss_userpd1";
+	qcom,calibration-variant = "CMCC-PZ-L8";
+	qcom,ath11k-fw-memory-mode = <1>;
+	qcom,bdf-addr = <0x4c400000>;
+
+	ieee80211-freq-limit = <2400000 2483000>;
+
+	status = "okay";
+};
+
+&wifi1 {
+	// QCN6102 5G
+	qcom,rproc = <&q6_wcss_pd2>;
+	qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
+	qcom,calibration-variant = "CMCC-PZ-L8";
+	qcom,ath11k-fw-memory-mode = <1>;
+	qcom,bdf-addr = <0x4d100000>;
+	qcom,m3-dump-addr = <0x4df00000>;
+
+	ieee80211-freq-limit = <5150000 5850000>;
+
+	status = "okay";
+};
