@@ -32,6 +32,9 @@ Wi-Fi EasyMesh.
 - Web/SSH: uhttpd + LuCI (Chinese, Bootstrap theme) with the LuCI package
   manager (`apk`) for changing Wi-Fi SSID/key and optionally installing packages;
   dropbear root password is preserved from the device (`15810499872`).
+- Default AP identity/timezone: hostname `PZ-L8-AP`, timezone `Asia/Shanghai`
+  (`98-pzl8-system` only replaces upstream defaults, preserving user choices
+  across sysupgrade); WPS device name `PZ-L8 AP`, manufacturer `CMCC`.
 - Wi-Fi: 2.4 GHz HE40/ACS and 5 GHz HE160/ch36, both WPA2-CCMP, separate default SSIDs `PZ-L8-<last4 MAC>` (2.4G) and `PZ-L8-<last4 MAC>-5G`
   (5G), same key `15810499872` (dual-band unified/band steering off); 802.11k/v/r hooks enabled for
   PrplMesh steering. The SSID/key can be changed together in LuCI. The 5 GHz DT frequency limit is raised to 5850 MHz so the non-DFS CN channels 149-165 can be selected explicitly; the default remains 36/HE160.

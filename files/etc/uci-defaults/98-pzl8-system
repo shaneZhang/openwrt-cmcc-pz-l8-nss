@@ -1,0 +1,23 @@
+#!/bin/sh
+# Give the AP a recognizable name and a Chinese timezone on first boot.
+# Only replace the upstream defaults, so a hostname/timezone chosen through
+# LuCI survives a sysupgrade that kept configuration.
+
+changed=0
+
+hostname="$(uci -q get system.@system[0].hostname)"
+if [ -z "$hostname" ] || [ "$hostname" = "OpenWrt" ]; then
+	uci set system.@system[0].hostname='PZ-L8-AP'
+	changed=1
+fi
+
+timezone="$(uci -q get system.@system[0].timezone)"
+if [ -z "$timezone" ] || [ "$timezone" = "GMT0" ] || [ "$timezone" = "UTC" ]; then
+	uci set system.@system[0].timezone='CST-8'
+	uci set system.@system[0].zonename='Asia/Shanghai'
+	changed=1
+fi
+
+[ "$changed" = 1 ] && uci commit system
+
+exit 0

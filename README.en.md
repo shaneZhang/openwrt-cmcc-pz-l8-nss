@@ -15,8 +15,9 @@ Changes in this firmware:
   retained; ath11k keeps its NSS wifili offload patch, refreshed for 7.3.
 - **AP mode**: all Ethernet ports (LAN1-3 + WAN via eth0/eth1) are bridged into
   `br-lan` with static management IP **192.168.77.1/24** and no gateway. No
-  WAN, DHCP server, DNS, firewall, UPnP, WireGuard, PPP/PPPoE, SQM or package
-  manager UI is built.
+  WAN, DHCP server, DNS, firewall, UPnP, WireGuard, PPP/PPPoE or SQM is built.
+  Default hostname is `PZ-L8-AP`, timezone `Asia/Shanghai`; WPS advertises the
+  device as `PZ-L8 AP` (manufacturer `CMCC`).
 - **Wi-Fi EasyMesh**: `prplmesh` (Multi-AP Controller + Agent) uses `br-lan` as
   wired backhaul and `wlan0`/`wlan1` as the 2.4/5 GHz AP interfaces. Its
   `use_explicit_bss_profiles` option is `0`, so it reads credentials directly
@@ -34,6 +35,10 @@ Changes in this firmware:
 - **Access**: LuCI `http://192.168.77.1` (set a static 192.168.77.x address on
   the client — there is no DHCP server); SSH `root@192.168.77.1`, root password
   `15810499872`.
+- **AP identity/timezone**: default hostname `PZ-L8-AP` and timezone
+  `Asia/Shanghai`; WPS advertises device name `PZ-L8 AP` (manufacturer `CMCC`).
+  No gateway is set by default; to use online `apk` or NTP from the AP itself,
+  point the `lan` gateway/DNS at the upstream router in LuCI.
 
 Every green build of `main` publishes a [Release](../../releases) with the
 sysupgrade, U-Boot recovery FIT, factory UBI and initramfs images.

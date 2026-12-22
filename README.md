@@ -31,6 +31,9 @@ CMCC PZ-L8（IPQ5018 + QCA8337 + QCN6122）保留高通 QSDK 14 NSS 闭源硬件
 - **登录**：LuCI `http://192.168.77.1`（本机需设置 192.168.77.x 静态地址，
   因为 AP 固件不提供 DHCP 服务）；SSH `root@192.168.77.1`，root 密码保持
   `15810499872`。
+- **AP 默认身份与时区**：主机名 `PZ-L8-AP`、时区 `Asia/Shanghai`；硬件 WPS
+  广播设备名为 `PZ-L8 AP`（厂商 `CMCC`）。AP 默认不设网关；如需在 AP 本机上
+  直接使用在线 `apk` 或 NTP，可在 LuCI 的 `lan` 接口里把网关/DNS 指向上游主路由。
 
 `main` 上每次构建成功都会发一个 [Release](../../releases)，含四个文件：
 
