@@ -13,8 +13,11 @@ Changes in this firmware:
 - **Linux 7.3.10**: `KERNEL_PATCHVER:=7.3`, with the `qca-ssdk` +
   `qca-nss-dp` data plane and the QSDK `qca-nss-drv` / `qca-nss-ecm` offload
   retained; ath11k keeps its NSS wifili offload patch, refreshed for 7.3.
-- **AP mode**: all Ethernet ports (LAN1-3 + WAN via eth0/eth1) are bridged into
-  `br-lan` with static management IP **192.168.77.1/24** and no gateway. No
+- **AP mode**: all four front-panel ports (LAN1-3 + WAN) are on switch VLAN 1
+  and reach the CPU via the working `port 5 -> eth0` path; `port 6 <-> eth1`
+  SGMII reports link up but carries only CRC errors, so it is not used. Both
+  radios are bridged into `br-lan` with static management IP
+  **192.168.77.1/24** and no gateway. No
   WAN, DHCP server, DNS, firewall, UPnP, WireGuard, PPP/PPPoE or SQM is built.
   Default hostname is `PZ-L8-AP`, timezone `Asia/Shanghai`; WPS advertises the
   device as `PZ-L8 AP` (manufacturer `CMCC`).

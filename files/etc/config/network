@@ -1,6 +1,14 @@
 # High-performance AP mode: all four Ethernet ports (LAN1-3 + WAN) and both
 # radios are bridged into br-lan. There is no WAN/DHCP/DNS/firewall role.
 # Management IP: 192.168.77.1/24 (static, gateway intentionally unset).
+#
+# The QCA8337 port 6 <-> IPQ5018 eth1 SGMII segment reports link up but does
+# not pass frames on this board: eth1 sees 0 good packets and climbing CRC
+# errors while port 6 logs FcsErr/BadByte. Keeping the WAN port in VLAN 2 made
+# every upstream DHCP/ARP frame vanish there, so both Wi-Fi and wired clients
+# could never get an upstream lease. All four front-panel ports therefore use
+# VLAN 1 and reach the CPU through the working port 5 -> eth0 GE path; an AP
+# only needs one CPU link.
 
 config interface 'loopback'
 	option device 'lo'
@@ -14,7 +22,6 @@ config device
 	option name 'br-lan'
 	option type 'bridge'
 	list ports 'eth0'
-	list ports 'eth1'
 
 config interface 'lan'
 	option device 'br-lan'
@@ -30,9 +37,9 @@ config switch
 config switch_vlan
 	option device 'switch1'
 	option vlan '1'
-	option ports '1 2 3 5'
+	option ports '1 2 3 4 5'
 
 config switch_vlan
 	option device 'switch1'
 	option vlan '2'
-	option ports '4 6'
+	option ports '6'

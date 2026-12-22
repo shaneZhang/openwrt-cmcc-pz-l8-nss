@@ -741,20 +741,19 @@ diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network b
 index 5dcc63d..195a2b9 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-@@ -39,7 +39,16 @@ ipq50xx_setup_interfaces()
+@@ -39,7 +39,14 @@ ipq50xx_setup_interfaces()
  	yuncore,ax850)
  		ucidef_set_interfaces_lan_wan "lan" "wan"
  		;;
 -	cmcc,pz-l8|\
 +	cmcc,pz-l8)
 +		# External QCA8337 driven by qca-ssdk/swconfig (device_id 1).
-+		# Two untagged CPU links, one per GMAC, so NSS firmware sees plain
-+		# Ethernet frames and can offload:
-+		#   VLAN 1: switch ports 1 2 3 + 5 -> eth0 -> br-lan
-+		#   VLAN 2: switch ports 4     + 6 -> eth1 -> wan
++		# The port 6 <-> eth1 SGMII segment is dead on this board (link up
++		# but every frame is corrupted), so all four front-panel ports use
++		# VLAN 1 on the working port 5 -> eth0 CPU link:
++		#   VLAN 1: switch ports 1 2 3 4 + 5 -> eth0 -> br-lan
 +		ucidef_add_switch "switch1" \
-+			"5u@eth0" "1:lan:3" "2:lan:2" "3:lan:1" \
-+			"6u@eth1" "4:wan"
++			"5u@eth0" "1:lan:3" "2:lan:2" "3:lan:1" "4:lan:4"
 +		;;
  	xiaomi,redmi-ax5400)
  		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"

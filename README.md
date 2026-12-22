@@ -12,7 +12,10 @@ CMCC PZ-L8（IPQ5018 + QCA8337 + QCN6122）保留高通 QSDK 14 NSS 闭源硬件
 - **Linux 7.3.10**：`qualcommax` 目标默认使用 `KERNEL_PATCHVER:=7.3`，保留
   ipq50xx 的 `qca-ssdk` + `qca-nss-dp` 数据平面与 `qca-nss-drv` / `qca-nss-ecm`
   卸载；ath11k 继续使用 NSS wifili 卸载补丁，内核安全/网络补丁按 7.3 重新落位。
-- **AP 模式**：eth0/eth1 全部桥接进 `br-lan`（LAN1-3 + WAN 都是接入端口），
+- **AP 模式**：四个网口（LAN1-3 + WAN）统一在 switch VLAN 1，通过正常工作的
+  `port 5 -> eth0` 路径接入 CPU（`port 6 <-> eth1` 的 SGMII 链路报告 link up
+  但只有 CRC 错误、收不到有效帧，因此不参与 AP 转发）；2.4G/5G 和
+  `eth0` 一起桥接进 `br-lan`（LAN1-3 + WAN 都是接入端口），
   静态管理地址 **192.168.77.1/24**，不设置网关；不构建/不启动 WAN、DHCP
   服务、DNS、防火墙、UPnP、WireGuard、PPP/PPPoE、SQM 等路由功能。
 - **EasyMesh**：集成 `prplmesh`（Multi-AP Controller + Agent），有线回程使用

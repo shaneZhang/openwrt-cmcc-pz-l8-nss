@@ -24,8 +24,11 @@ Wi-Fi EasyMesh.
 
 ## Default image
 
-- AP mode: switch VLANs put LAN1-3 on `eth0` and WAN on `eth1`, both bridged
-  into `br-lan`. There is no `wan` interface, DHCP server, DNS, firewall,
+- AP mode: all four front-panel ports (LAN1-3 + WAN) are on switch VLAN 1
+  and reach the CPU through the working `port 5 -> eth0` path; both radios are
+  bridged into `br-lan`. The QCA8337 `port 6 <-> eth1` SGMII segment reports
+  link up but carries no valid frames (CRC errors, zero good bytes), so it is
+  not used. There is no `wan` interface, DHCP server, DNS, firewall,
   UPnP, PPP/PPPoE, WireGuard or SQM.
 - Management: `192.168.77.1/24` static on `br-lan`, no gateway. Clients need a
   static address in `192.168.77.0/24` because no DHCP server is shipped.
@@ -72,6 +75,16 @@ issues, now fixed in this tree:
 - **`swconfig` userspace tool is required.** `kmod-swconfig` alone does not apply
   the `/etc/config/network` switch VLANs; the image now includes the `swconfig`
   package. QCA8337 `switch1` ports/VLANs come up and LAN clients work.
+- **Upstream DHCP on the WAN port was dead because of the `eth1` SGMII link.**
+  With LAN1-3 on VLAN 1 (`eth0`) and WAN on VLAN 2 (`eth1`), `eth1` reported
+  carrier up but `rx_packets=0`, rising `rx_errors`, while QCA8337 port 6 showed
+  `RxGoodByte=0`, `RxFcsErr`/`RxBadByte` climbing: the port 6 <-> IPQ5018
+  uniphy SGMII segment never carried valid frames, so upstream DHCP/ARP was
+  lost and every wired or Wi-Fi client failed to obtain a lease. All four
+  front-panel ports now share VLAN 1 through the working port 5 -> `eth0` path
+  (`br-lan` contains `eth0`, `wlan0`, `wlan1`); verified with `udhcpc -i br-lan`
+  getting a lease from the upstream router and with client ARP/DHCP broadcast
+  forwarding through the bridge.
 - **Full WPS-capable hostapd is required.** `wpad-basic-mbedtls` does not compile
   WPS support and rejects the generated `wps_state` / `eap_server` options, so
   `wlan0`/`wlan1` stayed down. The seed now uses `wpad-mbedtls` (full) and removes
@@ -104,8 +117,10 @@ serial/SSH:
 - ECM logs `Bridge firewalling registered` and `ECM init complete` with
   `selected_front_end=1, register_ip_post_routing=1, register_br_post_routing=1`;
   `nss-offload: confirmed: NSS core up, eth0 up with carrier - offload kept`.
-- QCA8337 managed by `swconfig` (`switch1 - QCA AR8337`), LAN1-3 + CPU links at
-  1000baseT full duplex; `eth0`/`eth1`/`wlan0`/`wlan1` bridged in `br-lan`.
+- QCA8337 managed by `swconfig` (`switch1 - QCA AR8337`), LAN1-3 + WAN on
+  VLAN 1 via the working `port 5 -> eth0` CPU link (`eth0`/`wlan0`/`wlan1`
+  bridged in `br-lan`, `eth1`/port 6 unused); upstream DHCP verified with
+  `udhcpc -i br-lan` receiving a lease from the upstream router.
 - `wlan0` AP (`PZ-L8-7571`, WPA2-CCMP) and `wlan1` AP (`PZ-L8-7571-5G`, WPA2-CCMP, HE160 ch36 160 MHz); both
   hostapd interfaces have `wps_start`/`wps_cancel`; invoking the hardware WPS
   hook entered `WPS-PBC-ACTIVE` on both radios and `beerocks_cli -c
