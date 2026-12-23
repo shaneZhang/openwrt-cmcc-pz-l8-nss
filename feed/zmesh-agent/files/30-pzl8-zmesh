@@ -1,0 +1,6 @@
+#!/bin/sh
+# Consume the button event so a Mesh request never opens AP WPS.
+if [ "$ACTION" = released ]; then
+	/etc/init.d/zmesh-agent pair || logger -t zmesh-agent "Agent is not running"
+fi
+exit 0

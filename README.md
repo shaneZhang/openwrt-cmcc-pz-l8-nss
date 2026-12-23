@@ -1,4 +1,4 @@
-# CMCC PZ-L8 — Linux 7.3 + QSDK NSS 的高性能 AP / EasyMesh 固件
+# CMCC PZ-L8 — Linux 7.3 + QSDK NSS 的高性能 AP / 有线 ZMesh 子节点固件
 
 **中文** | [English](README.en.md)
 
@@ -18,24 +18,19 @@ CMCC PZ-L8（IPQ5018 + QCA8337 + QCN6122）保留高通 QSDK 14 NSS 闭源硬件
   `eth0` 一起桥接进 `br-lan`（LAN1-3 + WAN 都是接入端口），
   静态管理地址 **192.168.77.1/24**，不设置网关；不构建/不启动 WAN、DHCP
   服务、DNS、防火墙、UPnP、WireGuard、PPP/PPPoE、SQM 等路由功能。
-- **EasyMesh**：集成 `prplmesh`（Multi-AP Controller + Agent），有线回程使用
-  `br-lan`；2.4G/5G AP 网络接口固定为 `wlan0` / `wlan1`。`prplmesh` 配置为
-  `use_explicit_bss_profiles '0'`，直接读取 `/etc/config/wireless`，所以在
-  LuCI 里改 Wi-Fi 名称/密码不会和 EasyMesh 配置脱节。
-- **硬件 MESH / WPS 按钮**：设备树中的 `wps` 键（GPIO34）仍走标准 OpenWrt
-  `/etc/rc.button/wps`，新增 `/etc/rc.wps/30-pzl8-easymesh` 在按键释放时触发
-  EasyMesh 配对：启动本地 hostapd WPS PBC，并调用 prplMesh 控制器
-  `beerocks_cli -c bml_wps_onboarding`。另一个 reset 键保持 OpenWrt 原生
-  短按重启/长按恢复出厂行为。
+- **HX5 有线 Mesh 子节点**。内置 `zmesh-agent`，通过 `br-lan` 和 HX5 主控通信。
+  配对一次后，`wlan0` 和 `wlan1` 自动跟随主控的 Wi-Fi 名称、密码和加密方式。
+  支持双频合一和分频，802.11r 跟随主控策略。
+- **硬件 MESH 键**。短按开启 120 秒配对窗口。已绑定时短按可立即重新同步。
+  不开启客户端 WPS。Reset 键仍按 OpenWrt 默认方式工作。
 - **精简**：默认镜像保留 HTTPS/HTTP 管理（uhttpd + LuCI 中文）、SSH、2.4G/5G
-  Wi-Fi、NSS、prplMesh 与诊断页；去掉 USB、ext4/loop、DHCP/DNS、防火墙、
+  Wi-Fi、NSS、ZMesh 子节点与诊断页；去掉 USB、ext4/loop、DHCP/DNS、防火墙、
   UPnP、WireGuard、PPP 等路由功能，保留 LuCI 包管理器应用（apk）便于按需装包。内存配置沿用 256 MB 板子的
   NSS pbuf 与 `vm.min_free_kbytes=8192` 调优。
 - **登录**：LuCI `http://192.168.77.1`（本机需设置 192.168.77.x 静态地址，
   因为 AP 固件不提供 DHCP 服务）；SSH `root@192.168.77.1`，root 密码保持
   `15810499872`。
-- **AP 默认身份与时区**：主机名 `PZ-L8-AP`、时区 `Asia/Shanghai`；硬件 WPS
-  广播设备名为 `PZ-L8 AP`（厂商 `CMCC`）。AP 默认不设网关；如需在 AP 本机上
+- **AP 默认身份与时区**：主机名 `PZ-L8-AP`、时区 `Asia/Shanghai`。AP 默认不设网关；如需在 AP 本机上
   直接使用在线 `apk` 或 NTP，可在 LuCI 的 `lan` 接口里把网关/DNS 指向上游主路由。
 
 `main` 上每次构建成功都会发一个 [Release](../../releases)，含四个文件：
@@ -48,8 +43,8 @@ CMCC PZ-L8（IPQ5018 + QCA8337 + QCN6122）保留高通 QSDK 14 NSS 闭源硬件
 | `*-initramfs-uImage.itb` | 从内存启动，不碰 flash |
 
 > 下面「实机实测 / 原厂固件基线」等章节是项目在 **6.12 基线**上积累的硬件与
-> NSS 数据；7.3 AP/EasyMesh 构建沿用同一套 QSDK NSS 驱动与硬件参数，功能验证见
-> 本文末尾的 7.3 说明。
+> NSS 数据。7.3 的历史实测见 [更新记录](docs/UPDATE-7.3.md)，有线 ZMesh 的联测范围见
+> [Agent 说明](feed/zmesh-agent/README.md#tests)。
 
 ---
 
@@ -221,21 +216,33 @@ bootloader 写的 UBI（`-74 EUCLEAN`）。8 是补丁作者在自己 V2 板子�
 
 ---
 
-## 开箱即用的无线配置
+## 用 HX5 统一管理 Wi-Fi
+
+1. 将 PZ-L8 用网线接到 HX5 的 LAN，确保两端在同一可信二层网络，交换机允许 IEEE 1905.1 帧通过。
+2. 首次使用本固件时，在 HX5 的 Mesh 组网页面开启配对（或运行 `zmesh-ctl pair start`），120 秒内短按 PZ-L8 的 MESH 键（或运行 `/etc/init.d/zmesh-agent pair`）。从旧 prplMesh 固件迁移也需要这一步。
+3. 以后只在 **HX5 → 网络 → Mesh 组网 → 无线与组网** 修改主 Wi-Fi 并保存。双频合一时两频共用一套设置，分频时可单独设置 5 GHz。AP 离线时保留原设置，重连后自动补同步。密码更改后，客户端需使用新密码重连。
+
+HX5 的普通「网络 → 无线」页面只改本机无线配置，不会更新 ZMesh 下发的配置。PZ-L8 每两分钟主动核对一次，直接在 AP 改的主 Wi-Fi 会被覆盖。网络桥接、管理地址、信道、带宽和额外 SSID 不随主控修改。
+
+在 PZ-L8 上查看 `cat /tmp/zmesh-agent/status.json`，正常同步后应看到 `"proto_mode":"zmesh_ext"` 和 `"configured":true`。运行 `zmesh-agent --probe` 查看当前无线接口和信道。更换主控时先在 PZ-L8 执行 `/etc/init.d/zmesh-agent forget`，再重新配对。绑定地址只能过滤其他主控，不能代替受信任的 LAN。
+
+若 HX5 仍提示 `hetero_proto:easymesh`，请核对节点的 AL MAC 和协议。确认废弃的旧节点记录后再在主控中移除。其他仍绑定的 EasyMesh 节点也会触发警告，包括暂时离线的节点。建议将 802.11r 设为自动。
+
+## 配对前的默认无线配置
 
 刷完就能连，不需要先进 LuCI 配一遍。
 
 | | SSID | 信道 | 带宽 |
 |---|---|---|---|
 | 2.4 GHz | `PZ-L8-XXXX` | 自动（ACS） | 申请 HE40，通常落在 20 MHz |
-| 5 GHz | `PZ-L8-XXXX` | 36 | **HE160（160 MHz）** |
+| 5 GHz | `PZ-L8-XXXX-5G` | 36 | **HE160（160 MHz）** |
 
 加密 `psk2+ccmp`，密钥 `15810499872`（2.4G 与 5G 使用不同 SSID，关闭双频合一/band steering：2.4G 为 `PZ-L8-XXXX`，5G 为 `PZ-L8-XXXX-5G`）。`XXXX` 是本机 MAC 的后两字节（大写、无
 分隔），首次启动时由 `/etc/uci-defaults/97-pzl8-wifi-ssid` 补上——和原厂固件同一
 套命名方式，这样两块板子跑同一个镜像不会撞名。改成别的名字随意：那个脚本只动
 它还认得出是出厂默认的名字。
 
-### 两处你需要自己改
+### 独立 AP 模式下的本机设置
 
 **密钥。** 这个镜像是公开发布的，所以这个密钥也是公开的——任何看过本仓库的人都
 能连上还在用默认值的路由器。**先改它。**
@@ -283,7 +290,7 @@ uci commit wireless && wifi reload
 
 ## 已移除的路由功能
 
-本 AP/EasyMesh 镜像不再包含全锥形 NAT、防火墙、DHCP/DNS、UPnP、PPP/PPPoE、WireGuard、SQM 等路由功能；保留 LuCI、SSH 和 LuCI 包管理器（apk），默认管理地址 `192.168.77.1`。
+本 AP/ZMesh 镜像不再包含全锥形 NAT、防火墙、DHCP/DNS、UPnP、PPP/PPPoE、WireGuard、SQM 等路由功能；保留 LuCI、SSH 和 LuCI 包管理器（apk），默认管理地址 `192.168.77.1`。
 
 ---
 
@@ -507,7 +514,7 @@ workflow 在 `defconfig` 之后会重新校验这些符号，所以种子要是�
 config/          .config 种子（diffconfig 输出）
 docs/            工程笔记——先看 FINDINGS.md；img/ 是 README 里的截图
 feed/            本项目的包：qca-nss-drv、-ecm、-clients、qca-mcs、
-                 nss-firmware、ipq-wifi、qca-ssdk-shell
+                 nss-firmware、ipq-wifi、qca-ssdk-shell、zmesh-agent
 files/           rootfs 覆盖层：nss-offload 启动脚本、LuCI 硬件读数、中文 catalog
 manifest/        这些源码锁定到的 QSDK 14.0 revision
 po/              LuCI 翻译源（编译成 files/ 下的 .lmo）
@@ -574,7 +581,7 @@ ath11k 缩环的做法参考了 <https://github.com/openwrt/openwrt/pull/21495>�
 
 两点需要说明：
 
-- **高通 QSDK 的源码不在本仓库内。** `feed/` 里只有 Makefile 和补丁，源码在构建时
+- **高通 QSDK 的源码不在本仓库内。** `feed/` 下的高通 QSDK 驱动包只带 Makefile 和补丁，源码在构建时
   从 git.codelinaro.org 拉取，锁定到具体 commit（见上一节）。
 - **NSS 固件是二进制 blob，同样不在仓库内**，构建时从
   [qosmio/qca-sdk-nss-fw](https://github.com/qosmio/qca-sdk-nss-fw) 下载，

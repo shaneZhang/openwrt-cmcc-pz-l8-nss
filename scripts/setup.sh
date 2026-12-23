@@ -81,20 +81,35 @@ fi
 # ---------------------------------------------------------------- 6. rootfs overlay
 say "Installing the rootfs overlay"
 mkdir -p "$OW/files"
+# Remove only known legacy overlays from a previous run of this setup script.
+for legacy in etc/config/prplmesh etc/init.d/prplmesh etc/rc.wps/30-pzl8-easymesh; do
+    [ -f "$OW/files/$legacy" ] || continue
+    case "$(git hash-object "$OW/files/$legacy")" in
+        2e87857f1edbd9eb3ad781993616639f918f238b|3729a53bfb47c940a3ed01f5345799fdd6ff2ef6|7dff22e7ede74caa177250a0f0845428bc741d70)
+            rm -f "$OW/files/$legacy" ;;
+        *) echo "WARNING: keeping modified legacy file $OW/files/$legacy" ;;
+    esac
+done
 cp -a "$HERE/files/." "$OW/files/"
 find "$OW/files" -type f | sed "s|$OW/|  |"
 # init scripts, WPS/button hooks and uci-defaults must stay executable
 chmod +x "$OW"/files/etc/init.d/* "$OW"/files/etc/rc.wps/* "$OW"/files/etc/uci-defaults/* 2>/dev/null || true
 # rpcd runs these as programs; a 644 plugin never registers its ubus object
 chmod +x "$OW"/files/usr/libexec/rpcd/* 2>/dev/null || true
-# root password shadow must not be world readable after checkout
-chmod 600 "$OW"/files/etc/shadow 2>/dev/null || true
+# Protect stored Wi-Fi keys and the root password hash.
+chmod 600 "$OW"/files/etc/config/wireless "$OW"/files/etc/shadow 2>/dev/null || true
 
 # ---------------------------------------------------------------- 7. config
-# An existing .config is someone's menuconfig session and is left alone.
+# Preserve menuconfig choices, except for migrating the old mesh stack.
 # RESEED=1 throws it away and starts from the seed again.
 if [ -f "$OW/.config" ] && [ "${RESEED:-0}" != 1 ]; then
     say "Keeping the existing .config  (RESEED=1 to replace it with the seed)"
+    if grep -q '^CONFIG_PACKAGE_prplmesh=y' "$OW/.config"; then
+        say "Replacing the legacy prplMesh selection with the wired ZMesh agent"
+        sed -i -e '/^CONFIG_PACKAGE_prplmesh=/d' -e '/^CONFIG_PACKAGE_zmesh-agent=/d' \
+            -e '/^# CONFIG_PACKAGE_zmesh-agent is not set/d' "$OW/.config"
+        printf '\n# CONFIG_PACKAGE_prplmesh is not set\nCONFIG_PACKAGE_zmesh-agent=y\n' >> "$OW/.config"
+    fi
 else
     say "Seeding .config"
     cp "$HERE/config/cmcc_pz-l8.config" "$OW/.config"

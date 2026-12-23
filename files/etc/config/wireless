@@ -1,12 +1,7 @@
-# Default wireless configuration for the PZ-L8 AP / EasyMesh firmware.
-# 2.4G and 5G have separate SSIDs (no dual-band unified/band-steering); both
-# radios are bridged into br-lan (management IP 192.168.77.1). The SSIDs gain
-# the board's MAC suffix on first boot (97-pzl8-wifi-ssid), becoming e.g.
-# PZ-L8-7571 (2.4G) and PZ-L8-7571-5G (5G).
-# Change the names/passwords through LuCI: Network -> Wireless, or with:
-#   uci set wireless.default_radio0.ssid='...'
-#   uci set wireless.default_radio1.ssid='...'
-#   uci commit wireless && wifi reload
+# Default wireless configuration for the PZ-L8 AP / ZMesh firmware.
+# Before enrollment, 97-pzl8-wifi-ssid appends the MAC suffix to both
+# factory SSIDs. After enrollment HX5 manages both LAN AP profiles.
+# Keep these section names and wlan0/wlan1 for the PZ-L8 agent.
 
 config wifi-device 'radio0'
 	option type 'mac80211'
@@ -26,12 +21,9 @@ config wifi-iface 'default_radio0'
 	option encryption 'psk2+ccmp'
 	option key '15810499872'
 	option ieee80211k '1'
-	option ieee80211v '1'
-	option ieee80211r '1'
-	option ft_over_ds '1'
-	option wps_pushbutton '1'
-	option wps_device_name 'PZ-L8 AP'
-	option wps_manufacturer 'CMCC'
+	option bss_transition '1'
+	# Enable FT only after the controller supplies its mobility domain.
+	option ieee80211r '0'
 
 config wifi-device 'radio1'
 	option type 'mac80211'
@@ -51,9 +43,6 @@ config wifi-iface 'default_radio1'
 	option encryption 'psk2+ccmp'
 	option key '15810499872'
 	option ieee80211k '1'
-	option ieee80211v '1'
-	option ieee80211r '1'
-	option ft_over_ds '1'
-	option wps_pushbutton '1'
-	option wps_device_name 'PZ-L8 AP'
-	option wps_manufacturer 'CMCC'
+	option bss_transition '1'
+	# Enable FT only after the controller supplies its mobility domain.
+	option ieee80211r '0'

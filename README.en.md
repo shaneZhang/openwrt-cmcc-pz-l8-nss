@@ -1,4 +1,4 @@
-# CMCC PZ-L8 — Linux 7.3 + QSDK NSS high-performance AP / Wi-Fi EasyMesh firmware
+# CMCC PZ-L8 — Linux 7.3 + QSDK NSS high-performance AP / wired ZMesh agent firmware
 
 [中文](README.md) | **English**
 
@@ -19,19 +19,13 @@ Changes in this firmware:
   radios are bridged into `br-lan` with static management IP
   **192.168.77.1/24** and no gateway. No
   WAN, DHCP server, DNS, firewall, UPnP, WireGuard, PPP/PPPoE or SQM is built.
-  Default hostname is `PZ-L8-AP`, timezone `Asia/Shanghai`; WPS advertises the
-  device as `PZ-L8 AP` (manufacturer `CMCC`).
-- **Wi-Fi EasyMesh**: `prplmesh` (Multi-AP Controller + Agent) uses `br-lan` as
-  wired backhaul and `wlan0`/`wlan1` as the 2.4/5 GHz AP interfaces. Its
-  `use_explicit_bss_profiles` option is `0`, so it reads credentials directly
-  from `/etc/config/wireless`; changing SSID/password in LuCI keeps EasyMesh
-  in sync.
-- **Hardware MESH / WPS button**: the `wps` GPIO34 key runs OpenWrt's standard
-  `/etc/rc.button/wps`; a new `/etc/rc.wps/30-pzl8-easymesh` hook starts local
-  WPS PBC and calls the prplMesh controller's
-  `beerocks_cli -c bml_wps_onboarding` to initiate pairing. The reset button
-  keeps OpenWrt's normal reset/recovery behaviour.
-- **Slim image**: LuCI (Chinese) + uhttpd + SSH + Wi-Fi + NSS + prplMesh and
+- **HX5 wired Mesh agent**. The built-in `zmesh-agent` uses `br-lan` for
+  backhaul. Once paired, both primary APs follow the HX5 network names,
+  passwords, security modes and 802.11r policy.
+- **Hardware MESH button**. A short press opens a 120-second pairing window
+  or requests a fresh sync when paired. Client WPS stays closed. The reset
+  button retains the OpenWrt defaults.
+- **Slim image**: LuCI (Chinese) + uhttpd + SSH + Wi-Fi + NSS + ZMesh and
   the status diagnostics stay; USB, ext4/loop, DHCP/DNS, firewall, UPnP,
   WireGuard and PPP are removed; LuCI and the apk package-manager app stay. The 256 MB NSS
   pbuf tuning and `vm.min_free_kbytes=8192` are kept.
@@ -39,7 +33,7 @@ Changes in this firmware:
   the client — there is no DHCP server); SSH `root@192.168.77.1`, root password
   `15810499872`.
 - **AP identity/timezone**: default hostname `PZ-L8-AP` and timezone
-  `Asia/Shanghai`; WPS advertises device name `PZ-L8 AP` (manufacturer `CMCC`).
+  `Asia/Shanghai`.
   No gateway is set by default; to use online `apk` or NTP from the AP itself,
   point the `lan` gateway/DNS at the upstream router in LuCI.
 
@@ -47,7 +41,7 @@ Every green build of `main` publishes a [Release](../../releases) with the
 sysupgrade, U-Boot recovery FIT, factory UBI and initramfs images.
 
 > The benchmark and OEM-baseline sections below were measured on the earlier
-> **6.12** baseline of this project; the 7.3 AP/EasyMesh firmware uses the same
+> **6.12** baseline of this project; the 7.3 AP/ZMesh firmware uses the same
 > QSDK NSS drivers and board parameters.
 
 ---
@@ -261,14 +255,26 @@ one row in a chip table, reached only on ID `0xA5`.
 
 ---
 
-## Wi-Fi defaults, which come up on their own
+## Manage Wi-Fi from the HX5
+
+1. Connect the PZ-L8 to an HX5 LAN port on a trusted Layer 2 network that passes IEEE 1905.1 traffic.
+2. Open pairing in the HX5 Mesh UI or run `zmesh-ctl pair start`. Within 120 seconds press MESH on the PZ-L8 or run `/etc/init.d/zmesh-agent pair`. This is also required once when migrating from prplMesh.
+3. Save the primary Wi-Fi settings on the HX5 under **Network → Mesh Network → Wireless & Mesh**. The PZ-L8 follows unified and separate 2.4/5 GHz profiles. Clients need the new credentials after a password change.
+
+The standard HX5 Network → Wireless page only changes local settings. The agent checks the Mesh profile every two minutes to recover missed updates and on restart. Local edits to the two managed APs can be overwritten. The bridge, management address, channels, widths and extra SSIDs stay local.
+
+Check `cat /tmp/zmesh-agent/status.json` on the PZ-L8 for `"proto_mode":"zmesh_ext"` and `"configured":true`. Use `zmesh-agent --probe` for the live radios. To change controllers, run `/etc/init.d/zmesh-agent forget` and pair again. A saved MAC alone cannot authenticate the controller. Use a trusted LAN.
+
+For `hetero_proto:easymesh`, check the AL MAC and protocol on the HX5. Remove only confirmed obsolete entries. Other bound EasyMesh agents can trigger the same warning even when offline. Use automatic 802.11r mode.
+
+## Wi-Fi defaults before enrollment
 
 A fresh flash is connectable without going through LuCI first.
 
 | | SSID | channel | width |
 |---|---|---|---|
 | 2.4 GHz | `PZ-L8-XXXX` | auto (ACS) | asks for HE40, usually settles at 20 MHz |
-| 5 GHz | `PZ-L8-XXXX` | 36 | **HE160 (160 MHz)** |
+| 5 GHz | `PZ-L8-XXXX-5G` | 36 | **HE160 (160 MHz)** |
 
 Encryption `psk2+ccmp`, key `15810499872` (2.4G and 5G use separate SSIDs with band steering off: `PZ-L8-XXXX` for 2.4G and `PZ-L8-XXXX-5G` for 5G). `XXXX` is the last two bytes of this
 board's MAC, uppercase and unseparated, appended on first boot by
@@ -276,7 +282,7 @@ board's MAC, uppercase and unseparated, appended on first boot by
 two boards running this image do not collide. Rename them to anything; that
 script only touches a name it still recognises as the shipped one.
 
-### Two things to change
+### Settings for a standalone AP
 
 **The key.** This image is published, so this key is public — anyone who reads
 the repository can join a router still using it. **Change it first.**
@@ -329,7 +335,7 @@ default.**
 
 ## Removed routing features
 
-This AP/EasyMesh image no longer includes SONiC fullcone NAT, firewall4,
+This AP/ZMesh image no longer includes SONiC fullcone NAT, firewall4,
 DHCP/DNS, UPnP, PPP/PPPoE, WireGuard or SQM; LuCI and the apk package-manager app are kept.
 Use the older router branch if you need them.
 
@@ -462,7 +468,6 @@ build tree. The server merges **every** `.lmo` for the requested language in
 - macvlan for WAN multi-dial, **accelerated** — the interfaces must be
   `option mode 'private'`, which is the only mode ECM takes; see
   [docs/FINDINGS.md](docs/FINDINGS.md)
-- AP mode / EasyMesh managed through LuCI and the hardware MESH/WPS button
 - Status LEDs, WAN DHCP, LuCI (in Chinese), sysupgrade
 
 ## Known limitations
@@ -533,7 +538,7 @@ CI builds against `JuliusBairaktaris/openwrt-ppe-nss` branch
 `qualcommax-7.3` at commit
 `906d7fc459735f993b49a68d73c6994ba87685b4` (Linux 7.3.10), and no longer
 installs Argon or fullcone NAT. `setup.sh` applies the project patches, feeds,
-rootfs overlay and slim AP/EasyMesh configuration.
+rootfs overlay and slim AP/ZMesh configuration.
 
 ### Locally
 

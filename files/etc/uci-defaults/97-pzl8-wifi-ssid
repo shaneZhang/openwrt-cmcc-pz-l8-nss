@@ -8,6 +8,9 @@
 # sysupgrade that kept configuration this script runs again, and must not
 # clobber a name its user chose.
 
+# Even a controller-selected default-looking SSID must survive sysupgrade.
+[ -z "$(uci -q get zmesh-agent.main.controller)" ] || exit 0
+
 mac=
 for f in /sys/class/net/eth0/address /sys/class/net/eth1/address; do
 	[ -r "$f" ] || continue
@@ -19,7 +22,7 @@ done
 # leaving the generic name in place for good.
 [ -n "$mac" ] || exit 1
 
-sfx=$(echo "$mac" | tr 'a-z' 'A-Z' | awk -F: '{print $5 $6}')
+sfx=$(echo "$mac" | tr '[:lower:]' '[:upper:]' | awk -F: '{print $5 $6}')
 [ -n "$sfx" ] || exit 1
 
 changed=0
@@ -30,7 +33,7 @@ for r in 0 1; do
 			uci set wireless.default_radio0.ssid="PZ-L8-${sfx}"
 			changed=1
 			;;
-		1:PZ-L8|1:PZ-L8-5G|1:PZ-L8-${sfx})
+		1:PZ-L8|1:PZ-L8-5G|1:PZ-L8-"${sfx}")
 			uci set wireless.default_radio1.ssid="PZ-L8-${sfx}-5G"
 			changed=1
 			;;

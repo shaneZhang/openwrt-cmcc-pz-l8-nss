@@ -1,9 +1,9 @@
-# Linux 7.3 + AP / Wi-Fi EasyMesh update
+# Linux 7.3 + AP / wired ZMesh update
 
 This branch updates the PZ-L8 NSS firmware from the original OpenWrt 25.12.5
 (Linux 6.12) base to OpenWrt's `qualcommax` Linux 7.3 bring-up, and switches
 the default image from a router-oriented build to a high-performance AP with
-Wi-Fi EasyMesh.
+a wired HX5 ZMesh agent.
 
 ## Base
 
@@ -37,18 +37,14 @@ Wi-Fi EasyMesh.
   dropbear root password is preserved from the device (`15810499872`).
 - Default AP identity/timezone: hostname `PZ-L8-AP`, timezone `Asia/Shanghai`
   (`98-pzl8-system` only replaces upstream defaults, preserving user choices
-  across sysupgrade); WPS device name `PZ-L8 AP`, manufacturer `CMCC`.
-- Wi-Fi: 2.4 GHz HE40/ACS and 5 GHz HE160/ch36, both WPA2-CCMP, separate default SSIDs `PZ-L8-<last4 MAC>` (2.4G) and `PZ-L8-<last4 MAC>-5G`
-  (5G), same key `15810499872` (dual-band unified/band steering off); 802.11k/v/r hooks enabled for
-  PrplMesh steering. The SSID/key can be changed together in LuCI. The 5 GHz DT frequency limit is raised to 5850 MHz so the non-DFS CN channels 149-165 can be selected explicitly; the default remains 36/HE160.
-- EasyMesh: `prplmesh` runs as `Multi-AP-Controller-and-Agent` with
-  `wired_backhaul=1` on `br-lan`, `mandatory_interfaces='wlan0,wlan1'`, and
-  `use_explicit_bss_profiles=0` so it reads the normal `/etc/config/wireless`
-  sections. This keeps the LuCI Wi-Fi settings authoritative.
-- Hardware MESH/WPS button: DTS `wps` key (GPIO34) invokes
-  `/etc/rc.button/wps`; `/etc/rc.wps/30-pzl8-easymesh` starts WPS PBC on the
-  local hostapd BSSes and asks the prplMesh controller to start WPS onboarding
-  (`beerocks_cli -c bml_wps_onboarding`). Reset key keeps OpenWrt reset/failsafe.
+  across sysupgrade).
+- Before pairing, 2.4 GHz uses HE40/ACS and 5 GHz uses HE160/channel 36.
+  The default WPA2-CCMP SSIDs are `PZ-L8-<last4 MAC>` and `PZ-L8-<last4 MAC>-5G`.
+  802.11k/v are on. The HX5 supplies the 802.11r policy and mobility domain.
+- The built-in [zmesh-agent](../feed/zmesh-agent/README.md) replaces prplMesh.
+  Use the HX5 Mesh pairing window and the PZ-L8 MESH button once. After that
+  the primary profiles on `wlan0` and `wlan1` follow the HX5 Mesh settings.
+  GPIO34 runs `/etc/rc.wps/30-pzl8-zmesh` without starting WPS PBC.
 - Memory/size: USB, ext4, loop and routing services are omitted; LuCI and the
   package manager stay. NSS memory tuning (`vm.min_free_kbytes=8192`,
   `n2h_empty_pool_buf_core0=4096`, `n2h_high_water_core0=16336`,
@@ -85,10 +81,8 @@ issues, now fixed in this tree:
   (`br-lan` contains `eth0`, `wlan0`, `wlan1`); verified with `udhcpc -i br-lan`
   getting a lease from the upstream router and with client ARP/DHCP broadcast
   forwarding through the bridge.
-- **Full WPS-capable hostapd is required.** `wpad-basic-mbedtls` does not compile
-  WPS support and rejects the generated `wps_state` / `eap_server` options, so
-  `wlan0`/`wlan1` stayed down. The seed now uses `wpad-mbedtls` (full) and removes
-  `wpad-basic-mbedtls`; WPS PBC works on both radios.
+- **Full hostapd**. The seed keeps `wpad-mbedtls` for roaming and WPA3.
+  The original prplMesh image also used its WPS support.
 - **Device 0 MDIO lookup.** The restored `ipq5018-ess.dtsi` switch node did not
   name its MDIO bus; qca-ssdk looked for `qcom,ipq40xx-mdio`/`qca-mdio` while
   7.3 DTS uses `qcom,ipq5018-mdio`. ssdk device 0 therefore failed parse,
@@ -105,9 +99,13 @@ issues, now fixed in this tree:
 - **Missing DT binding header.** `include/dt-bindings/net/qcom-ipq-ess.h`
   (from OpenWrt 25.12) is restored so the DTS builds.
 
-## Verified on the PZ-L8
+## Earlier PZ-L8 hardware tests with prplMesh
 
-Flashed the final image over U-Boot web recovery (HTTP upload of the generated
+These results describe the previous image. The new ZMesh agent requires
+separate hardware validation. Its protocol tests are described in the
+[package README](../feed/zmesh-agent/README.md).
+
+Flashed the previous image over U-Boot web recovery (HTTP upload of the generated
 recovery FIT, `nand write` of the UBI to `0x900000`) and verified through
 serial/SSH:
 

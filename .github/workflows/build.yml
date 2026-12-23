@@ -69,6 +69,9 @@ jobs:
             u-boot-tools device-tree-compiler
           sudo timedatectl set-timezone "$TZ" || true
 
+      - name: Test PZ-L8 ZMesh enrollment and Wi-Fi sync
+        run: pzl8-nss/feed/zmesh-agent/tests/run.sh
+
       - name: Checkout OpenWrt ${{ env.OPENWRT_REF }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -96,7 +99,9 @@ jobs:
             CONFIG_PACKAGE_nss-firmware-ipq50xx \
             CONFIG_NSS_DRV_WIFIOFFLOAD_ENABLE \
             CONFIG_NSS_FIRMWARE_VERSION_12_5 \
-            CONFIG_PACKAGE_prplmesh \
+            CONFIG_PACKAGE_zmesh-agent \
+            CONFIG_PACKAGE_ip-bridge \
+            CONFIG_PACKAGE_wpad-mbedtls \
             CONFIG_LUCI_LANG_zh_Hans \
             CONFIG_PACKAGE_luci-i18n-base-zh-cn \
             CONFIG_PACKAGE_luci-mod-network
@@ -107,6 +112,10 @@ jobs:
               echo "  MISS $sym"; missing=1
             fi
           done
+          if grep -q '^CONFIG_PACKAGE_prplmesh=y' .config; then
+            echo "::error::The wired ZMesh image cannot run a second controller"
+            exit 1
+          fi
           [ "$missing" = 0 ] || { echo "config seed did not survive defconfig"; exit 1; }
 
       - name: Download sources
@@ -193,7 +202,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           IPQ=openwrt/bin/targets/qualcommax/ipq50xx
           {
-            echo "CMCC PZ-L8 AP / Wi-Fi EasyMesh firmware on Linux 7.3 with Qualcomm NSS hardware offload."
+            echo "CMCC PZ-L8 AP / wired ZMesh agent firmware on Linux 7.3 with Qualcomm NSS hardware offload."
             echo
             echo "| file | use |"
             echo "|---|---|"
@@ -204,7 +213,7 @@ jobs:
             echo "| \`*-initramfs-uImage.itb\` | boots from RAM without touching flash, for recovery |"
             echo
             echo "Management address is **192.168.77.1** (static AP mode; no WAN/DHCP/firewall)."
-            echo "Wi-Fi EasyMesh (prplMesh controller+agent) and the hardware MESH/WPS button pair nodes."
+            echo "Open pairing on the HX5 controller, then press MESH on the wired PZ-L8."
             echo
             echo "The U-Boot page does **not** take a \`.ubi\`: it runs"
             echo "\`source \$imgaddr:script\` on the upload, so a raw image reports"
