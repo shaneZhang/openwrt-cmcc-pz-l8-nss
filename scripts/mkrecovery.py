@@ -1,215 +1,191 @@
 #!/usr/bin/env python3
-"""Build a U-Boot recovery image for the PZ-L8, in the format its bootloader
-actually wants.
+"""Build PZ-L8 U-Boot web recovery FITs. See docs/RECOVERY.md.
 
-Reverse-engineered from mtd11-APPSBL.bin (the board's own U-Boot):
-
-  * the HTTP form field is "firmware"; anything over 0x2000000 is refused,
-    and one upgrade type additionally demands exactly 0x100000 bytes;
-  * the uploaded file is copied to RAM at 0x44000000 and $fileaddr is set to it;
-  * then it runs, literally:
-        imgaddr=$fileaddr && source $imgaddr:script
-
-So the payload is not a ubinized image at all - it is a FIT with a `script`
-subimage, and that script does the flashing itself.  Uploading a raw .ubi gets
-"Upload file size: N bytes" and a flashing.html page, and then nothing is
-written, because `source` finds no script.  That is exactly what three
-attempts looked like.
-
-Partition geometry, on the layout this project targets:
-
-        rootfs   offset 0x900000   length 0x6E00000 (110 MiB)
-
-The script erases the whole rootfs partition before writing, which is what
-ubiformat does and what stops stale PEBs from the previous UBI being attached
-alongside the new ones.
-
-Two variants:
-
-  mkrecovery.py <ubi> <out.fit>
-      the plain image: writes only rootfs.  Correct on a board that already
-      has the single-110M layout (this project's, and the nwrt "big partition"
-      one).  A genuine factory board is A/B (rootfs 58M + rootfs_1 58M); the
-      plain image still boots there because our UBI is ~16M and fits in 58M,
-      but rootfs_1 is left as dead space and the A/B boot selection is untouched.
-
-  mkrecovery.py <ubi> <out.fit> <mibib.bin>
-      additionally writes <mibib.bin> over the MIBIB partition first, converting
-      an A/B factory board to a single 110M rootfs.  <mibib.bin> must be a full
-      0x80000 MIBIB image whose boot-chain entries (0..14: SBL, both U-Boots,
-      BOOTCONFIG, QSEE, DEVCFG, CDT, ART, TRAINING) are byte-identical to the
-      board's own - only the rootfs tail differs - so nothing the SBL needs to
-      find U-Boot moves.  The MIBIB write is read back and byte-compared before
-      the rootfs is touched; a mismatch aborts with the rootfs still intact.
-
-      Writing MIBIB is the one step that can hard-brick if power is lost mid-write
-      (the SBL then finds no partition table); recover with USB download mode.
+The normal FIT requires an existing single 110 MiB layout. Supplying the
+approved MIBIB explicitly requests a factory A/B conversion. Losing power
+during conversion can brick the board. Never infer the layout from UBI size.
 """
+import argparse
 import glob
+import hashlib
 import os
+from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
+import zlib
 
-# mkimage needs dtc on its PATH.  Both come out of an OpenWrt build, but a
-# distro's u-boot-tools and device-tree-compiler work just as well, which is
-# what CI uses.  Order: explicit environment, then a tree under OW, then PATH.
-#
-# The tree paths are globbed rather than spelled out.  They carry the kernel
-# version, and writing it down means this breaks on the next bump - quietly,
-# because the fallback would just be "not found".
-OW = os.environ.get("OW", ".")
-
-
-def _first_existing(patterns):
-    for pattern in patterns:
-        for match in sorted(glob.glob(pattern)):
-            if os.path.exists(match):
-                return match
-    return None
-
-
-def _dirof(path):
-    if path is None:
-        return None
-    return path if os.path.isdir(path) else os.path.dirname(path)
-
-
-MKIMAGE = (os.environ.get("MKIMAGE")
-           or _first_existing([OW + "/staging_dir/host/bin/mkimage"])
-           or shutil.which("mkimage"))
-
-DTCDIR = (os.environ.get("DTCDIR")
-          or _dirof(_first_existing([
-              OW + "/build_dir/target-*/linux-*/linux-*/scripts/dtc/dtc",
-              OW + "/build_dir/target-*/linux-*/linux-*/scripts/dtc",
-              OW + "/staging_dir/host/bin/dtc",
-          ]))
-          or _dirof(shutil.which("dtc")))
-
-if not MKIMAGE:
-    sys.exit("mkimage not found.  Set MKIMAGE, or OW to an OpenWrt tree, "
-             "or install u-boot-tools.")
-if not DTCDIR:
-    sys.exit("dtc not found.  Set DTCDIR, or OW to an OpenWrt tree, "
-             "or install device-tree-compiler.")
-
-WORK = "/tmp/pzl8-recovery"
-if len(sys.argv) not in (3, 4):
-    sys.exit("usage: mkrecovery.py <squashfs-factory.ubi> <out.fit> [<mibib.bin>]")
-UBI, OUT = sys.argv[1], sys.argv[2]
-MIBIB = sys.argv[3] if len(sys.argv) == 4 else None
-
+PEB = 0x20000
+PAGE = 0x800
+DATA = 2 * PAGE
 ROOTFS_OFF = 0x900000
 ROOTFS_LEN = 0x6E00000
-LOAD = 0x48000000          # well clear of the 0x44000000 upload buffer
-
-# MIBIB partition and the scratch addresses for its write + read-back verify.
-# The upload (the FIT itself) sits at 0x44000000; keep both scratch buffers
-# above the FIT and below LOAD so nothing overlaps.
 MIBIB_OFF = 0x80000
 MIBIB_LEN = 0x80000
-MIBIB_LOAD = 0x46000000
-MIBIB_VERIFY = 0x46100000
+MIBIB_SHA256 = "82f7685461086b6256068eb039add3aa56c37bfee78bae266c8c757f980090e2"
+APPROVED = Path(__file__).resolve().with_name("pz-l8-116m-mibib.bin")
+LIMIT = 0x2000000  # upload at 0x44000000, scratch starts at 0x46000000
+LAYOUT = 0x46000000
+TABLE = 0x46100000
+VERIFY = 0x46200000
+LOAD = 0x48000000
+READBACK = LOAD + LIMIT
 
-os.makedirs(WORK, exist_ok=True)
-size = os.path.getsize(UBI)
-if size % 0x20000:
-    sys.exit("image is not erase-block aligned: %d" % size)
-if size > ROOTFS_LEN:
-    sys.exit("image does not fit in the rootfs partition")
 
-mibib_steps = ""
-mibib_image = ""
-if MIBIB:
-    msize = os.path.getsize(MIBIB)
-    if msize != MIBIB_LEN:
-        sys.exit("MIBIB must be exactly 0x%x bytes, got %d" % (MIBIB_LEN, msize))
-    # Written and verified before the rootfs is touched.  Any failure exits with
-    # the rootfs still intact; a genuine board is still recoverable through the
-    # same web page because the boot chain is unchanged by this MIBIB.
-    mibib_steps = """echo writing partition table (MIBIB)
-imxtract $imgaddr mibib 0x%x || exit 1
-nand erase 0x%x 0x%x || exit 1
-nand write 0x%x 0x%x 0x%x || exit 1
-echo verifying MIBIB
-nand read 0x%x 0x%x 0x%x || exit 1
-cmp.b 0x%x 0x%x 0x%x || exit 1
-echo MIBIB ok
-""" % (MIBIB_LOAD,
-       MIBIB_OFF, MIBIB_LEN,
-       MIBIB_LOAD, MIBIB_OFF, MIBIB_LEN,
-       MIBIB_VERIFY, MIBIB_OFF, MIBIB_LEN,
-       MIBIB_LOAD, MIBIB_VERIFY, MIBIB_LEN)
-    mibib_image = """		mibib {
-			description = "116M partition table";
-			data = /incbin/("%s");
-			type = "firmware";
-			arch = "arm64";
-			os = "linux";
-			compression = "none";
-		};
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
 
-""" % MIBIB
 
-banner = "PZ-L8 recovery (with 110M partition table)" if MIBIB else "PZ-L8 recovery"
-script = """echo == %s ==
-nand device 0
-%secho erasing rootfs 0x%x + 0x%x
-nand erase 0x%x 0x%x
-echo extracting image to 0x%x
-imxtract $imgaddr rootfs 0x%x
-echo writing 0x%x bytes
-nand write 0x%x 0x%x 0x%x
-echo done, resetting
-reset
-""" % (banner, mibib_steps, ROOTFS_OFF, ROOTFS_LEN, ROOTFS_OFF, ROOTFS_LEN,
-       LOAD, LOAD, size, LOAD, ROOTFS_OFF, size)
+def check_crc(record):
+    return zlib.crc32(record[:-4]) ^ 0xffffffff == int.from_bytes(record[-4:], "big")
 
-open(os.path.join(WORK, "flash.scr"), "w", newline="\n").write(script)
 
-its = """/dts-v1/;
+def validate_ubi(data):
+    """Check the PZ-L8 ubinize geometry, redundant volume tables and data LEBs."""
+    check(0 < len(data) <= min(ROOTFS_LEN, LIMIT) and len(data) % PEB == 0,
+          "empty, oversized or unaligned UBI")
+    table = None
+    blocks = {0: [], 1: [], 2: []}
+    for i in range(len(data) // PEB):
+        block = memoryview(data)[i * PEB:(i + 1) * PEB]
+        ec, vid = block[:64], block[PAGE:PAGE + 64]
+        check(ec[:5] == b"UBI#\x01" and check_crc(ec) and
+              struct.unpack_from(">II", ec, 16) == (PAGE, DATA) and
+              ec[24:28] == data[24:28], f"bad UBI EC header at block {i}")
+        check(vid[:6] == b"UBI!\x01\x01" and check_crc(vid),
+              f"bad UBI VID header at block {i}")
+        vol, lnum = struct.unpack_from(">II", vid, 8)
+        if i < 2:
+            check((vol, lnum) == (0x7fffefff, i), "missing UBI layout volume")
+            copy = block[DATA:DATA + 128 * 172]
+            check(table is None or copy == table, "inconsistent UBI layout copies")
+            table = copy
+        else:
+            check(vol in blocks and lnum == len(blocks[vol]), "invalid UBI volume or LEB order")
+            blocks[vol].append(block[DATA:])
+    check(table is not None and len(data) >= 4 * PEB, "incomplete UBI")
+    reserved = 2
+    for i in range(128):
+        record = table[i * 172:(i + 1) * 172]
+        check(check_crc(record), f"bad UBI volume table CRC at entry {i}")
+        count, alignment, padding, kind, update, length = struct.unpack_from(">IIIBBH", record)
+        if i not in blocks:
+            check(count == 0, "unexpected UBI volume")
+            continue
+        name = (b"kernel", b"rootfs", b"rootfs_data")[i]
+        check((alignment, padding, kind, update) == (1, 0, 1, 0) and
+              length == len(name) and record[16:16 + length] == name and
+              count >= max(1, len(blocks[i])), f"invalid {name!r} volume")
+        reserved += count
+    check(reserved * PEB <= ROOTFS_LEN, "volumes exceed rootfs partition")
+    for vol, magic, fmt, offset in [(0, b"\xd0\x0d\xfe\xed", ">I", 4), (1, b"hsqs", "<Q", 40)]:
+        parts = blocks[vol]
+        check(parts and parts[0][:4] == magic, "missing kernel FIT or SquashFS")
+        size, = struct.unpack_from(fmt, parts[0], offset)
+        check(0 < size <= len(parts) * (PEB - DATA), "truncated kernel or rootfs")
 
-/ {
-	description = "CMCC PZ-L8 U-Boot recovery";
-	#address-cells = <1>;
 
-	images {
-		rootfs {
-			description = "ubinized rootfs";
-			data = /incbin/("%s");
-			type = "firmware";
-			arch = "arm64";
-			os = "linux";
-			compression = "none";
-		};
+def layout_guard(mibib, convert):
+    # First two erase blocks hold redundant SMEM partition tables. Compare
+    # name, offset and size as well as the boot-chain entries and entry count.
+    table = bytearray(mibib[PAGE:PAGE + 16 + 16 * 28])
+    check(table == mibib[PEB + PAGE:PEB + PAGE + len(table)] and
+          struct.unpack_from("<II", table, len(table) - 12) ==
+          (ROOTFS_OFF // PEB, ROOTFS_LEN // PEB), "unexpected board layout")
+    if convert:
+        struct.pack_into("<I", table, 12, 17)
+        struct.pack_into("<I", table, len(table) - 8, 58 * 8)
+        table.extend(struct.pack("<16sII", b"rootfs_1", 0x4300000 // PEB, 58 * 8))
+    return bytes(table)
 
-%s		script {
-			description = "flash script";
-			data = /incbin/("%s");
-			type = "script";
-			arch = "arm64";
-			os = "linux";
-			compression = "none";
-		};
-	};
-};
-""" % (UBI, mibib_image, os.path.join(WORK, "flash.scr"))
 
-itsp = os.path.join(WORK, "recovery.its")
-open(itsp, "w", newline="\n").write(its)
+def flash_script(size, layout_size, convert):
+    # imxtract verifies the FIT subimage hashes. Every read, comparison and
+    # extraction needed for preflight precedes the first destructive command.
+    commands = ["setenv verify yes", "nand device 0",
+                f"imxtract $imgaddr rootfs {LOAD:#x}",
+                f"imxtract $imgaddr layout {LAYOUT:#x}"]
+    if convert:
+        commands.append(f"imxtract $imgaddr mibib {TABLE:#x}")
+    commands.append(f"nand read {VERIFY:#x} {MIBIB_OFF:#x} {MIBIB_LEN:#x}")
+    for start in [PAGE, PEB + PAGE]:
+        commands.append(f"cmp.b {LAYOUT:#x} {VERIFY + start:#x} {layout_size:#x}")
+    if convert:
+        commands.extend([f"nand erase {MIBIB_OFF:#x} {MIBIB_LEN:#x}",
+                         f"nand write {TABLE:#x} {MIBIB_OFF:#x} {MIBIB_LEN:#x}",
+                         f"nand read {VERIFY:#x} {MIBIB_OFF:#x} {MIBIB_LEN:#x}",
+                         f"cmp.b {TABLE:#x} {VERIFY:#x} {MIBIB_LEN:#x}"])
+    commands.extend([f"nand erase {ROOTFS_OFF:#x} {ROOTFS_LEN:#x}",
+                     f"nand write {LOAD:#x} {ROOTFS_OFF:#x} {size:#x}",
+                     f"nand read {READBACK:#x} {ROOTFS_OFF:#x} {size:#x}",
+                     f"cmp.b {LOAD:#x} {READBACK:#x} {size:#x}"])
+    return "".join(line + " || exit 1\n" for line in commands) + "echo verified, resetting\nreset\n"
 
-print("mkimage: %s" % MKIMAGE)
-print("dtc dir: %s" % DTCDIR)
-env = dict(os.environ, PATH=DTCDIR + ":" + os.environ.get("PATH", ""))
-r = subprocess.run([MKIMAGE, "-f", itsp, OUT], capture_output=True, text=True,
-                   env=env)
-sys.stdout.write(r.stdout)
-sys.stderr.write(r.stderr)
-if r.returncode:
-    sys.exit(r.returncode)
 
-print("--- script ---")
-print(script)
-print("output: %s  %d bytes%s" % (OUT, os.path.getsize(OUT),
-                                  "  (+MIBIB)" if MIBIB else ""))
+def tools():
+    ow = Path(os.environ.get("OW", ".")).resolve()
+    host = ow / "staging_dir/host/bin"
+    mkimage = os.environ.get("MKIMAGE") or shutil.which("mkimage", path=str(host)) or shutil.which("mkimage")
+    dtc = sorted(glob.glob(str(ow / "build_dir/target-*/linux-*/linux-*/scripts/dtc/dtc")))
+    env = os.environ.copy()
+    dtcdir = env.get("DTCDIR") or (Path(dtc[0]).parent if dtc else host)
+    env["PATH"] = str(Path(dtcdir).resolve()) + os.pathsep + env["PATH"]
+    check(mkimage and shutil.which("dtc", path=env["PATH"]), "install u-boot-tools and device-tree-compiler")
+    return str(Path(shutil.which(mkimage) or mkimage).resolve()), env
+
+
+def build(ubi, output, mibib=None):
+    check(not output.is_symlink() and output.resolve() not in
+          {ubi.resolve(), APPROVED, mibib.resolve() if mibib else None}, "invalid output path")
+    check(ubi.stat().st_size <= LIMIT, "UBI exceeds web recovery limit")
+    data = ubi.read_bytes()
+    validate_ubi(data)
+    source = mibib or APPROVED
+    check(source.stat().st_size == MIBIB_LEN, "invalid MIBIB length")
+    table = source.read_bytes()
+    check(hashlib.sha256(table).hexdigest() == MIBIB_SHA256, "unrecognized MIBIB")
+    layout = layout_guard(table, bool(mibib))
+    script = flash_script(len(data), len(layout), bool(mibib))
+    images = {"rootfs": data, "layout": layout}
+    if mibib:
+        images["mibib"] = table
+    images["script"] = script.encode()
+    mkimage, env = tools()
+    # Stage validated bytes under fixed, private names. Never interpolate a
+    # caller-supplied path in DTS. Publish only a complete, size-checked FIT.
+    with tempfile.TemporaryDirectory(dir=output.resolve().parent) as directory:
+        work = Path(directory)
+        its = '/dts-v1/;\n/ { description = "CMCC PZ-L8 recovery"; #address-cells = <1>; images {\n'
+        for name, content in images.items():
+            (work / name).write_bytes(content)
+            kind = "script" if name == "script" else "firmware"
+            its += f'''{name} {{
+    description = "{name}";
+    data = /incbin/("{name}");
+    type = "{kind}";
+    arch = "arm64";
+    os = "linux";
+    compression = "none";
+    hash-1 {{ algo = "crc32"; }};
+}};
+'''
+        (work / "recovery.its").write_text(its + "}; };\n")
+        subprocess.run([mkimage, "-f", "recovery.its", "out.fit"], cwd=work, env=env, check=True)
+        fit = work / "out.fit"
+        check(0 < fit.stat().st_size <= LIMIT, "FIT exceeds U-Boot 32 MiB limit")
+        fit.replace(output)
+    print(script, end="")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ubi", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("mibib", type=Path, nargs="?")
+    try:
+        build(**vars(parser.parse_args()))
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"mkrecovery: {exc}")

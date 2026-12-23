@@ -15,6 +15,10 @@ int pzl8_controller(uint8_t mac[6], bool save);
 void pzl8_restore_ft(struct zmesh_agent_ctx *ag);
 zmesh_err_t pzl8_configure(const struct zmesh_intent_ir *profiles, size_t count,
 			   bool commit, char *log, size_t size);
-void pzl8_schedule_reload(void);
+#ifndef PZL8_RELOAD_MARKER
+#define PZL8_RELOAD_MARKER "/var/run/pzl8-wifi.pending"
+#endif
+bool pzl8_schedule_reload(void);
+void pzl8_resume_reload(void);
 void pzl8_maintenance(struct zmesh_agent_ctx *ag, uint64_t now);
 #endif

@@ -26,7 +26,7 @@ extern "C" {
 struct zmesh_acl_block_slot {
 	bool     active;
 	uint8_t  sta_mac[6];
-	char     ifname[16];
+	uint8_t  bssid[6];
 	uint64_t expire_ms;
 };
 
@@ -34,6 +34,9 @@ struct zmesh_agent_backend_ops {
 	const char *id;
 	const char *name;
 
+	zmesh_err_t (*bind_controller)(uint8_t mac[6]);
+	bool (*reload_pending)(void);
+	void (*survey)(struct zmesh_radio_ir *radio);
 	zmesh_err_t (*probe_radio)(struct zmesh_radio_ir *out);
 	zmesh_err_t (*configure)(const struct zmesh_intent_ir *profiles, size_t count,
 				 bool commit, char *log_buf, size_t log_sz);
@@ -50,7 +53,7 @@ struct zmesh_agent_backend_ops {
 	zmesh_err_t (*flush_sta)(const uint8_t sta_mac[6], const char *old_ifname,
 				 char *log_buf, size_t log_sz);
 	zmesh_err_t (*assoc_ctrl)(const uint8_t sta_mac[6], const char *ifname,
-				  bool block_sta, char *log_buf, size_t log_sz);
+				  uint32_t ban_ms, char *log_buf, size_t log_sz);
 	zmesh_backhaul_tier_t (*detect_backhaul)(const uint8_t ctrl_mac[6],
 						 char *uplink_if, size_t if_sz);
 	zmesh_err_t (*probe_ports)(struct zmesh_port_ir *ports, size_t max_ports,
@@ -69,6 +72,9 @@ struct zmesh_agent_ctx {
 	bool                                  config_due;           /* our config may be old, ask again */
 	uint64_t                              config_due_ms;        /* since when */
 	bool                                  configured;
+	bool                                  binding_saved;
+	bool                                  ft_known;
+	bool                                  wsc_superseded;
 	bool                                  verbose;
 	char                                  lan_bridge[16];
 	char                                  work_dir[96];

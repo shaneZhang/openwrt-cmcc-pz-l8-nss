@@ -15,10 +15,10 @@ START=26
 nss_log() { logger -t nss-ecm "[+$(cut -d. -f1 /proc/uptime)s] $@"; }
 
 boot() {
-	[ -f /etc/nss-disabled ] && {
+	if [ -e /etc/nss-disabled ] || [ -e /tmp/pzl8-nss-disabled ]; then
 		nss_log "disabled (/etc/nss-disabled); rm it and reboot to re-arm"
 		return 0
-	}
+	fi
 
 	# kmodloader runs at START=10, so this should never spin; it is here so a
 	# reordering shows up in the log rather than as a silent missing stack.

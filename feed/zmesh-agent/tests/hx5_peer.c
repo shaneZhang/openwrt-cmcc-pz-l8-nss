@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Optional interop test. Compile against an unmodified HX5 source tree.
+/* Optional interop test. Compile against an isolated HX5 source tree with the companion patch.
  * Only the raw socket send is replaced. No live network or controller files. */
 #include <assert.h>
 #include <stdio.h>
 #include "zmeshd_net.h"
 
+static unsigned ft_frames;
 static zmesh_err_t capture(struct zmeshd_net *net, const uint8_t dst[6],
 			   uint16_t et, const uint8_t *payload, size_t n);
 #define ZMESHD_NO_MAIN 1
@@ -30,6 +31,8 @@ static zmesh_err_t capture(struct zmeshd_net *net, const uint8_t dst[6],
 			"update" : "ft";
 		break;
 	}
+	if (name && !strcmp(name, "ft"))
+		ft_frames++;
 	if (name) {
 		FILE *f = fopen(name, "wb");
 		assert(f && fwrite(payload, 1, n, f) == n);
@@ -69,6 +72,15 @@ int main(int argc, char **argv)
 	zmeshd_reconcile_ft_state(st, zmesh_mono_ms());
 	assert(st->node_count == 1 && !strcmp(st->nodes[0].proto_id, "zmesh_ext"));
 	assert(st->effective_11r && !st->has_hetero_11r);
+	if (buf[3] == ZMESH_CMDU_AP_AUTOCFG_SEARCH) {
+		assert(ft_frames == 1);
+		/* Simulate a dropped FT_CONFIG in the same controller process. */
+		assert(process_rx_cmdu(st, node, ctrl, ZMESH_ETH_P_1905, buf, n, NULL) == ZMESH_OK);
+		zmeshd_reconcile_ft_state(st, zmesh_mono_ms());
+		assert(ft_frames == 2);
+		zmeshd_reconcile_ft_state(st, zmesh_mono_ms());
+		assert(ft_frames == 2);
+	}
 	if (buf[3] == ZMESH_CMDU_AP_AUTOCFG_WSC) {
 		assert(st->wsc_handshakes == 1);
 		rpc_handle_sync(st, "{}", response, sizeof(response));

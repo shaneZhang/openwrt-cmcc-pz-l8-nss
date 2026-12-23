@@ -27,18 +27,23 @@ CMCC PZ-L8（IPQ5018 + QCA8337 + QCN6122）保留高通 QSDK 14 NSS 闭源硬件
   Wi-Fi、NSS、ZMesh 子节点与诊断页；去掉 USB、ext4/loop、DHCP/DNS、防火墙、
   UPnP、WireGuard、PPP 等路由功能，保留 LuCI 包管理器应用（apk）便于按需装包。内存配置沿用 256 MB 板子的
   NSS pbuf 与 `vm.min_free_kbytes=8192` 调优。
-- **登录**：LuCI `http://192.168.77.1`（本机需设置 192.168.77.x 静态地址，
-  因为 AP 固件不提供 DHCP 服务）；SSH `root@192.168.77.1`，root 密码保持
-  `15810499872`。
+- **首次登录**。新装设备的 root 已锁定，双频 AP 默认关闭。只保留电脑直连网线，
+  将电脑设为 `192.168.77.2/24`，打开 [HTTPS 初始设置](https://192.168.77.1/cgi-bin/pzl8-setup)。
+  本机首次启动生成自签名证书。按住 MESH **5 至 9 秒**后松开，在 120 秒内设置独立的
+  root 密码。此时同一网段的其他设备也能提交初始设置，请先断开其他网线。
+  设置后通过 [LuCI](https://192.168.77.1/) 管理，SSH 默认仅接受公钥。
+  保留配置升级会保留自定义密码，锁定旧镜像自带的管理密码并清除旧默认无线密钥。
+  若修改过管理地址，请用实际 IPv4 地址访问。初始设置入口不能重置已设置的密码。
 - **AP 默认身份与时区**：主机名 `PZ-L8-AP`、时区 `Asia/Shanghai`。AP 默认不设网关；如需在 AP 本机上
   直接使用在线 `apk` 或 NTP，可在 LuCI 的 `lan` 接口里把网关/DNS 指向上游主路由。
 
-`main` 上每次构建成功都会发一个 [Release](../../releases)，含四个文件：
+`main` 上每次构建成功都会发一个 [Release](../../releases)，包含以下镜像：
 
 | 文件 | 用途 |
 |---|---|
 | `*-squashfs-sysupgrade.bin` | 升级已经在跑 OpenWrt 的路由器：`sysupgrade -n` |
-| `*-uboot-recovery.fit` | `192.168.10.10` 的 U-Boot 网页恢复——**那个页面唯一接受的文件** |
+| `*-uboot-recovery.fit` | `192.168.10.10` 的 U-Boot 网页恢复，**仅限已确认的单 110 MiB 布局** |
+| `*-uboot-recovery-116m.fit` | 仅用于匹配的原厂 A/B 转单分区，**重写 MIBIB，掉电可能变砖** |
 | `*-squashfs-factory.ubi` | 从厂商固件强制 `sysupgrade -n -F`（对面用 `ubiformat` 写） |
 | `*-initramfs-uImage.itb` | 从内存启动，不碰 flash |
 
@@ -158,6 +163,11 @@ SPF11.4_CSU2，内核 4.4.60、**32 位**。原厂默认不开 SSH，为取基�
 
 ## 刷机
 
+**先核对分区表。** 下面的常规升级和网页恢复步骤只适用于单 110 MiB `rootfs`。
+原厂 A/B 机型各有 58 MiB 的 `rootfs` 和 `rootfs_1`，禁止使用普通 FIT。
+旧版普通 FIT 会擦掉备用分区前 52 MiB。转换版也有独立风险，备份后先阅读
+[恢复指南](docs/RECOVERY.md)。分区不明或检查失败时请停止，不要强刷。
+
 管理地址是 **192.168.77.1**（网线直连时电脑需设置 192.168.77.x 静态地址，本固件 AP 模式不提供 DHCP）。
 
 **已经在跑 OpenWrt** —— `sysupgrade -n <image>-squashfs-sysupgrade.bin`
@@ -180,7 +190,7 @@ curl -F "firmware=@<image>-uboot-recovery.fit" http://192.168.10.10/
 两条路径、flash 布局、以及 bootloader 到底检查了什么，都在
 [docs/RECOVERY.md](docs/RECOVERY.md)。原版 `platform.sh` 在这块板子上会中止
 sysupgrade（它调 `elecom_upgrade_prepare()`，那个函数期待一对 A/B rootfs，
-PZ-L8 没有），这里已打补丁。
+已转换的单分区机型没有），这里已打补丁。
 
 ### V2 批次：复旦闪存
 
@@ -218,6 +228,10 @@ bootloader 写的 UBI（`-74 EUCLEAN`）。8 是补丁作者在自己 V2 板子�
 
 ## 用 HX5 统一管理 Wi-Fi
 
+先在隔离的直连环境完成首次登录，再接入主控。短按指按住不足 3 秒后松开。
+为使主控在 FT 策略帧丢失后补发，并拒绝异常密钥，请在 HX5 端应用
+[配套补丁](compat/hx5/README.md) 并更新主控。仅更新 PZ-L8 无法改变老主控的发送缓存。
+
 1. 将 PZ-L8 用网线接到 HX5 的 LAN，确保两端在同一可信二层网络，交换机允许 IEEE 1905.1 帧通过。
 2. 首次使用本固件时，在 HX5 的 Mesh 组网页面开启配对（或运行 `zmesh-ctl pair start`），120 秒内短按 PZ-L8 的 MESH 键（或运行 `/etc/init.d/zmesh-agent pair`）。从旧 prplMesh 固件迁移也需要这一步。
 3. 以后只在 **HX5 → 网络 → Mesh 组网 → 无线与组网** 修改主 Wi-Fi 并保存。双频合一时两频共用一套设置，分频时可单独设置 5 GHz。AP 离线时保留原设置，重连后自动补同步。密码更改后，客户端需使用新密码重连。
@@ -230,28 +244,20 @@ HX5 的普通「网络 → 无线」页面只改本机无线配置，不会更�
 
 ## 配对前的默认无线配置
 
-刷完就能连，不需要先进 LuCI 配一遍。
+首次配对会启用两个主 AP。作为独立 AP 使用时，请先设置无线密钥再启用。
 
 | | SSID | 信道 | 带宽 |
 |---|---|---|---|
 | 2.4 GHz | `PZ-L8-XXXX` | 自动（ACS） | 申请 HE40，通常落在 20 MHz |
 | 5 GHz | `PZ-L8-XXXX-5G` | 36 | **HE160（160 MHz）** |
 
-加密 `psk2+ccmp`，密钥 `15810499872`（2.4G 与 5G 使用不同 SSID，关闭双频合一/band steering：2.4G 为 `PZ-L8-XXXX`，5G 为 `PZ-L8-XXXX-5G`）。`XXXX` 是本机 MAC 的后两字节（大写、无
-分隔），首次启动时由 `/etc/uci-defaults/97-pzl8-wifi-ssid` 补上——和原厂固件同一
-套命名方式，这样两块板子跑同一个镜像不会撞名。改成别的名字随意：那个脚本只动
-它还认得出是出厂默认的名字。
+默认加密方式为 `psk2+ccmp`。`XXXX` 为 MAC 地址末两字节，由
+`/etc/uci-defaults/97-pzl8-wifi-ssid` 在首次启动时补上。
 
 ### 独立 AP 模式下的本机设置
 
-**密钥。** 这个镜像是公开发布的，所以这个密钥也是公开的——任何看过本仓库的人都
-能连上还在用默认值的路由器。**先改它。**
-
-```sh
-uci set wireless.default_radio0.key='你的密钥'
-uci set wireless.default_radio1.key='你的密钥'
-uci commit wireless && wifi reload
-```
+在 LuCI 的「网络 → 无线」中为两个主 AP 配置独立于管理员密码的无线口令，
+分别启用并保存。建议使用 8 至 63 字节的口令。
 
 **国家码，默认 `CN`。** 这不是可有可无的偏好：在默认的世界域（`country 00`）下，
 `iw reg get` 把 5 GHz 切成 `5170-5250 @ 80` 和 `5250-5330 @ 80` 两个独立规则块，
@@ -464,7 +470,7 @@ CI 直接使用 `JuliusBairaktaris/openwrt-ppe-nss` 的 `qualcommax-7.3` 分支�
 ```sh
 git clone https://github.com/JuliusBairaktaris/openwrt-ppe-nss -b qualcommax-7.3 openwrt
 git -C openwrt checkout 906d7fc459735f993b49a68d73c6994ba87685b4
-git clone https://github.com/mufeng05/openwrt-cmcc-pz-l8-nss pzl8-nss
+git clone https://github.com/shaneZhang/openwrt-cmcc-pz-l8-nss pzl8-nss
 pzl8-nss/scripts/setup.sh ./openwrt
 cd openwrt && make -j$(nproc)
 ```

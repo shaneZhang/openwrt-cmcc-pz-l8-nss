@@ -1,0 +1,29 @@
+#!/bin/sh
+# Migrate only the exact credentials previously distributed in this image.
+# The fingerprints also avoid shipping either legacy value in the new overlay.
+fingerprint() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+root_field=$(awk -F: '$1 == "root" { print $2; exit }' /etc/shadow)
+if [ -z "$root_field" ] || [ "$(fingerprint "$root_field")" = 'e377c78117d4a3e2d585eab83c7f3398f8deda720c4ba14af12766415da78349' ]; then
+	sed -i 's/^root:[^:]*:/root:!pzl8-setup:/' /etc/shadow || exit 1
+	chmod 600 /etc/shadow || exit 1
+	root_field='!pzl8-setup'
+fi
+if [ "$root_field" = '!pzl8-setup' ]; then
+	# Upgrades retaining the old public password may retain old SSH settings too.
+	i=0
+	while uci -q get "dropbear.@dropbear[$i]" >/dev/null; do
+		uci set "dropbear.@dropbear[$i].PasswordAuth=off" || exit 1
+		uci set "dropbear.@dropbear[$i].RootPasswordAuth=off" || exit 1
+		i=$((i + 1))
+	done
+	uci commit dropbear || exit 1
+	uci set uhttpd.main.redirect_https=1 || exit 1
+	uci commit uhttpd || exit 1
+fi
+for ap in default_radio0 default_radio1; do
+	value=$(uci -q get "wireless.$ap.key") || continue
+	[ "$(fingerprint "$value")" = 'b4ebc2241393affdc58c5204b4c72a9ec658c9ecc6c1002fcfe004710d8ff274' ] || continue
+	uci set "wireless.$ap.disabled=1" || exit 1
+	uci delete "wireless.$ap.key" || exit 1
+done
+uci commit wireless

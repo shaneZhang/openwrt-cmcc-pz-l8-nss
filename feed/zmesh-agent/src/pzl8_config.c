@@ -107,6 +107,7 @@ void pzl8_restore_ft(struct zmesh_agent_ctx *ag)
 		unsigned md;
 		if (s && !strcmp(get(&c, s, "ieee80211r"), "1") &&
 		    sscanf(get(&c, s, "mobility_domain"), "%4x", &md) == 1 && md) {
+			ag->ft_known = true;
 			ag->ft_enabled = true;
 			ag->mdid = md;
 			break;
@@ -123,6 +124,18 @@ static bool valid_text(const char *s)
 	return true;
 }
 
+static bool lan_only(struct config *c, struct uci_section *s)
+{
+	struct uci_option *o = uci_lookup_option(c->ctx, s, "network");
+	if (!o)
+		return false;
+	if (o->type == UCI_TYPE_STRING)
+		return !strcmp(o->v.string, "lan");
+	return o->type == UCI_TYPE_LIST && !uci_list_empty(&o->v.list) &&
+	       o->v.list.next == o->v.list.prev &&
+	       !strcmp(list_to_element(o->v.list.next)->name, "lan");
+}
+
 static bool stage_ap(struct config *c, int i, const struct zmesh_intent_ir *in,
 		     const char *enc)
 {
@@ -134,7 +147,7 @@ static bool stage_ap(struct config *c, int i, const struct zmesh_intent_ir *in,
 	char md[5], r0[64], r1[80];
 
 	if (!s || strcmp(s->type, "wifi-iface") || strcmp(get(c, s, "mode"), "ap") ||
-	    strcmp(get(c, s, "network"), "lan") || strcmp(get(c, s, "ifname"), pzl8_ifnames[i]) ||
+	    !lan_only(c, s) || strcmp(get(c, s, "ifname"), pzl8_ifnames[i]) ||
 	    strcmp(get(c, s, "device"), i ? "radio1" : "radio0"))
 		return false;
 	snprintf(md, sizeof(md), "%04x", mdid);
@@ -165,7 +178,10 @@ static zmesh_err_t stage_profile(struct config *c, const struct zmesh_intent_ir 
 				 unsigned *bands)
 {
 	const char *enc;
-	if (!in || !*in->ssid || !valid_text(in->ssid) || !valid_text(in->passphrase))
+	if (!in || !*in->ssid || !memchr(in->ssid, 0, sizeof(in->ssid)) ||
+	    !memchr(in->passphrase, 0, sizeof(in->passphrase)) ||
+	    !valid_text(in->ssid) || !valid_text(in->passphrase) ||
+	    (in->band_mask & ~3U))
 		return ZMESH_ERR_INVAL;
 	switch (in->akm_mask) {
 	case ZMESH_AKM_PSK2: enc = "psk2+ccmp"; break;
@@ -175,8 +191,14 @@ static zmesh_err_t stage_profile(struct config *c, const struct zmesh_intent_ir 
 	case ZMESH_AKM_OWE: enc = "owe"; break;
 	default: return ZMESH_ERR_UNSUPPORTED;
 	}
-	if ((in->akm_mask & ZMESH_AKM_PSK2_SAE) && strlen(in->passphrase) < 8)
+	size_t len = strlen(in->passphrase);
+	if (in->akm_mask & ZMESH_AKM_PSK2_SAE) {
+		if (len < 8 || (len == 64 && (in->akm_mask != ZMESH_AKM_PSK2 ||
+		    strspn(in->passphrase, "0123456789abcdefABCDEF") != len)))
+			return ZMESH_ERR_INVAL;
+	} else if (len) {
 		return ZMESH_ERR_INVAL;
+	}
 	for (int i = 0; i < PZL8_BANDS; i++) {
 		if (in->band_mask && !(in->band_mask & (1U << i)))
 			continue;
@@ -208,9 +230,9 @@ zmesh_err_t pzl8_configure(const struct zmesh_intent_ir *profiles, size_t count,
 	if (rc == ZMESH_OK && bands != (1U << PZL8_BANDS) - 1U)
 		rc = ZMESH_ERR_INVAL;
 	if (rc == ZMESH_OK && commit && c.dirty) {
-		if (uci_commit(c.ctx, &c.pkg, true) == UCI_OK)
-			pzl8_schedule_reload();
-		else
+		/* Write ahead of the atomic rename. An interrupted/failed commit
+		 * can at worst reload the old, still valid configuration. */
+		if (!pzl8_schedule_reload() || uci_commit(c.ctx, &c.pkg, true) != UCI_OK)
 			rc = ZMESH_ERR_IO;
 	}
 	if (log && size)

@@ -29,9 +29,15 @@ Changes in this firmware:
   the status diagnostics stay; USB, ext4/loop, DHCP/DNS, firewall, UPnP,
   WireGuard and PPP are removed; LuCI and the apk package-manager app stay. The 256 MB NSS
   pbuf tuning and `vm.min_free_kbytes=8192` are kept.
-- **Access**: LuCI `http://192.168.77.1` (set a static 192.168.77.x address on
-  the client — there is no DHCP server); SSH `root@192.168.77.1`, root password
-  `15810499872`.
+- **First login**. Root starts locked and both APs start disabled. Connect only
+  a PC by Ethernet, set it to `192.168.77.2/24` and open
+  [HTTPS setup](https://192.168.77.1/cgi-bin/pzl8-setup). Each device creates a
+  self-signed certificate. Hold MESH for **5–9 seconds**, release it and set a
+  unique root password within 120 seconds. Keep other hosts disconnected during
+  this window. Then use [LuCI](https://192.168.77.1/). SSH defaults to public keys.
+  Upgrades preserve custom passwords, lock the old shipped root password and
+  disable APs using the shipped key. Use the actual management IPv4 address if
+  it was changed. Setup cannot reset a configured account.
 - **AP identity/timezone**: default hostname `PZ-L8-AP` and timezone
   `Asia/Shanghai`.
   No gateway is set by default; to use online `apk` or NTP from the AP itself,
@@ -185,6 +191,13 @@ A few things only the genuine OEM could settle:
 
 ## Flashing
 
+**Check the flash layout first.** The regular upgrade and recovery instructions
+below require a single 110 MiB rootfs. Never upload the plain recovery FIT to
+a factory A/B unit. Older FITs erase the first 52 MiB of the backup slot.
+The separate `-116m.fit` converts matching A/B units by rewriting MIBIB.
+Power loss can brick the board. Back up first and read the
+[recovery guide](docs/RECOVERY.md). Stop if the layout is unknown.
+
 The management address is **192.168.77.1** (connect a client with a static 192.168.77.x address; this AP mode image has no DHCP server).
 
 **Already running OpenWrt** — `sysupgrade -n <image>-squashfs-sysupgrade.bin`
@@ -209,7 +222,7 @@ curl -F "firmware=@<image>-uboot-recovery.fit" http://192.168.10.10/
 Both routes, the flash layout and what the bootloader actually checks are in
 [docs/RECOVERY.md](docs/RECOVERY.md). Stock `platform.sh` aborts sysupgrade on
 this board — it calls `elecom_upgrade_prepare()`, which expects an A/B rootfs
-pair that the PZ-L8 does not have — and is patched here.
+pair absent on converted boards — and is patched here.
 
 ### V2 units: the Fudan flash
 
@@ -257,6 +270,11 @@ one row in a chip table, reached only on ID `0xA5`.
 
 ## Manage Wi-Fi from the HX5
 
+Complete first login on an isolated link before connecting the controller.
+A short press means less than three seconds. Apply the [HX5 companion patches](compat/hx5/README.md)
+on the controller for retransmission of lost FT policy and validation of WSC keys.
+Updating only the agent cannot invalidate the old controller's send cache.
+
 1. Connect the PZ-L8 to an HX5 LAN port on a trusted Layer 2 network that passes IEEE 1905.1 traffic.
 2. Open pairing in the HX5 Mesh UI or run `zmesh-ctl pair start`. Within 120 seconds press MESH on the PZ-L8 or run `/etc/init.d/zmesh-agent pair`. This is also required once when migrating from prplMesh.
 3. Save the primary Wi-Fi settings on the HX5 under **Network → Mesh Network → Wireless & Mesh**. The PZ-L8 follows unified and separate 2.4/5 GHz profiles. Clients need the new credentials after a password change.
@@ -269,29 +287,20 @@ For `hetero_proto:easymesh`, check the AL MAC and protocol on the HX5. Remove on
 
 ## Wi-Fi defaults before enrollment
 
-A fresh flash is connectable without going through LuCI first.
+Pairing enables the primary APs. For standalone use set wireless keys before enabling them.
 
 | | SSID | channel | width |
 |---|---|---|---|
 | 2.4 GHz | `PZ-L8-XXXX` | auto (ACS) | asks for HE40, usually settles at 20 MHz |
 | 5 GHz | `PZ-L8-XXXX-5G` | 36 | **HE160 (160 MHz)** |
 
-Encryption `psk2+ccmp`, key `15810499872` (2.4G and 5G use separate SSIDs with band steering off: `PZ-L8-XXXX` for 2.4G and `PZ-L8-XXXX-5G` for 5G). `XXXX` is the last two bytes of this
-board's MAC, uppercase and unseparated, appended on first boot by
-`/etc/uci-defaults/97-pzl8-wifi-ssid` — the same naming the vendor image uses, so
-two boards running this image do not collide. Rename them to anything; that
-script only touches a name it still recognises as the shipped one.
+Default encryption is `psk2+ccmp`. The first boot script
+`/etc/uci-defaults/97-pzl8-wifi-ssid` appends the last two MAC bytes as `XXXX`.
 
 ### Settings for a standalone AP
 
-**The key.** This image is published, so this key is public — anyone who reads
-the repository can join a router still using it. **Change it first.**
-
-```sh
-uci set wireless.default_radio0.key='your key'
-uci set wireless.default_radio1.key='your key'
-uci commit wireless && wifi reload
-```
+In LuCI under Network → Wireless, choose an 8–63 byte passphrase distinct
+from the administrator password, enable each primary AP and save.
 
 **The country code, which ships as `CN`.** Not a cosmetic preference: under the
 default world domain (`country 00`), `iw reg get` splits 5 GHz into
@@ -545,7 +554,7 @@ rootfs overlay and slim AP/ZMesh configuration.
 ```sh
 git clone https://github.com/JuliusBairaktaris/openwrt-ppe-nss -b qualcommax-7.3 openwrt
 git -C openwrt checkout 906d7fc459735f993b49a68d73c6994ba87685b4
-git clone https://github.com/mufeng05/openwrt-cmcc-pz-l8-nss pzl8-nss
+git clone https://github.com/shaneZhang/openwrt-cmcc-pz-l8-nss pzl8-nss
 pzl8-nss/scripts/setup.sh ./openwrt
 cd openwrt && make -j$(nproc)
 ```

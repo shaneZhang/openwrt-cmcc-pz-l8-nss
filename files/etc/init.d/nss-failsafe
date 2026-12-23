@@ -1,0 +1,37 @@
+#!/bin/sh /etc/rc.common
+# Decide before S10boot runs kmodloader. ath11k.ko links to qca-nss-drv,
+# so an unconfirmed boot must also skip ath11k_ahb. The switch and the
+# Ethernet data plane (qca-nss-dp) remain available for wired recovery.
+START=05
+
+FLAG=/etc/nss-boot-pending
+DISABLED=/etc/nss-disabled
+OPTIONS=/etc/modules.conf
+
+disarm() {
+	local tmp
+	touch /tmp/pzl8-nss-disabled
+	# kmodloader indexes /etc/modules.conf by the .ko basename. Overlay
+	# it for this boot only, keeping the user's options and flash intact.
+	tmp=$(mktemp /tmp/nss-options.XXXXXX) || return 1
+	[ -e "$OPTIONS" ] || touch "$OPTIONS" || return 1
+	cat "$OPTIONS" > "$tmp" || return 1
+	printf '\nblacklist qca-nss-drv\nblacklist ath11k\nblacklist ath11k_ahb\nblacklist ecm\nblacklist qca-nss-vlan\n' >> "$tmp" || return 1
+	mount -o bind "$tmp" "$OPTIONS" || {
+		logger -t nss-failsafe "ERROR: cannot mask NSS modules"
+		return 1
+	}
+	logger -t nss-failsafe "wired recovery mode, NSS and ath11k disabled"
+}
+
+boot() {
+	if [ -f "$FLAG" ]; then
+		touch "$DISABLED" && rm -f "$FLAG"
+		sync
+		disarm
+	elif [ -f "$DISABLED" ] || ! touch "$FLAG"; then
+		disarm
+	else
+		sync
+	fi
+}

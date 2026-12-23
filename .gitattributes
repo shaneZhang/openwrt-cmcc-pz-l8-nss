@@ -3,3 +3,5 @@
 * text=auto eol=lf
 *.patch -text
 *.bin -text
+# Unified diff context prefixes precede the HX5 C sources' indentation tabs.
+compat/hx5/*.patch whitespace=-space-before-tab

@@ -94,6 +94,7 @@ cp -a "$HERE/files/." "$OW/files/"
 find "$OW/files" -type f | sed "s|$OW/|  |"
 # init scripts, WPS/button hooks and uci-defaults must stay executable
 chmod +x "$OW"/files/etc/init.d/* "$OW"/files/etc/rc.wps/* "$OW"/files/etc/uci-defaults/* 2>/dev/null || true
+chmod +x "$OW/files/www/cgi-bin/pzl8-setup"
 # rpcd runs these as programs; a 644 plugin never registers its ubus object
 chmod +x "$OW"/files/usr/libexec/rpcd/* 2>/dev/null || true
 # Protect stored Wi-Fi keys and the root password hash.
@@ -115,9 +116,20 @@ else
     cp "$HERE/config/cmcc_pz-l8.config" "$OW/.config"
 fi
 
+# The first-login page must be available when reusing older build trees.
+for sym in CONFIG_PACKAGE_px5g-mbedtls CONFIG_PACKAGE_libustream-mbedtls; do
+    if ! grep -q "^${sym}=y" "$OW/.config"; then
+        sed -i -e "/^$sym=/d" -e "/^# $sym is not set/d" "$OW/.config"
+        printf '%s=y\n' "$sym" >> "$OW/.config"
+    fi
+done
+
 # Always run this: it fills in defaults for anything new since the config was
 # written, which is the point of re-running setup.sh at all.
 ( cd "$OW" && make defconfig >/dev/null )
+for sym in CONFIG_PACKAGE_px5g-mbedtls CONFIG_PACKAGE_libustream-mbedtls; do
+    grep -q "^${sym}=y" "$OW/.config" || { echo "Missing HTTPS dependency: $sym"; exit 1; }
+done
 grep -E '^CONFIG_TARGET_(BOARD|SUBTARGET|PROFILE)' "$OW/.config" || true
 
 # These are not packages, so nothing reminds you about them in menuconfig, and

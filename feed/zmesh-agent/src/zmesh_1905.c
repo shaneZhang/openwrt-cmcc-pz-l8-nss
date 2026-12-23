@@ -522,7 +522,7 @@ zmesh_err_t zmesh_ext_parse_intent(const uint8_t *payload, size_t len,
 	out->roam_11r      = (rflags & 0x08U) != 0U;
 
 	slen = payload[off++];
-	if (slen > 32U || off + slen + 1U > len)
+	if (slen > 32U || off + slen + 1U > len || memchr(payload + off, 0, slen))
 		return ZMESH_ERR_PARSE;
 	if (slen > 0U) {
 		memcpy(out->ssid, payload + off, slen);
@@ -531,7 +531,7 @@ zmesh_err_t zmesh_ext_parse_intent(const uint8_t *payload, size_t len,
 	out->ssid[slen] = '\0';
 
 	plen = payload[off++];
-	if (plen > 64U || off + plen > len)
+	if (plen > 64U || off + plen > len || memchr(payload + off, 0, plen))
 		return ZMESH_ERR_PARSE;
 	if (plen > 0U)
 		memcpy(out->passphrase, payload + off, plen);
@@ -1177,7 +1177,7 @@ zmesh_err_t zmesh_1905_build_ap_metrics_resp(uint8_t *buf, size_t cap, size_t *o
 	for (i = 0U; radios && i < radio_count && i < ZMESH_MAX_RADIOS; ++i) {
 		const struct zmesh_radio_ir *r = &radios[i];
 		const uint8_t *bssid = !zmesh_mac_is_zero(r->bssid) ? r->bssid : r->ruid;
-		uint8_t apm[13];
+		uint8_t apm[10];
 		uint8_t r2m[10];
 		uint16_t nsta = 0U;
 
@@ -1188,23 +1188,21 @@ zmesh_err_t zmesh_1905_build_ap_metrics_resp(uint8_t *buf, size_t cap, size_t *o
 			    (r->ifname[0] && strcmp(stas[j].ifname, r->ifname) == 0))
 				nsta++;
 		}
-		/* TLV 0x94 AP Metrics: BSSID(6) + Util(1) + STAs(2) + ESP_Mask(1, AC_BE=0x80) + ESP_BE(3) */
-		memcpy(apm, bssid, 6U);
-		apm[6] = 25U; /* ~10% baseline utilization */
-		put_be16(apm + 7U, nsta);
-		apm[9]  = 0x80U; /* INV-PRPL-04: include AC_BE */
-		apm[10] = 0xF9U;
-		apm[11] = 0x40U;
-		apm[12] = 0x00U;
-		(void)zmesh_cmdu_put_tlv(&w, ZMESH_TLV_AP_METRICS, apm, 13U);
-
-		/* TLV 0xC6 Profile-2 Radio Metrics (10B): RUID(6) + Noise(1) + Tx(1) + RxSelf(1) + RxOther(1) */
-		memcpy(r2m, r->ruid, 6U);
-		r2m[6] = 20U; /* -90 dBm noise floor */
-		r2m[7] = 10U;
-		r2m[8] = 5U;
-		r2m[9] = 5U;
-		(void)zmesh_cmdu_put_tlv(&w, ZMESH_TLV_PROFILE2_RADIO_METRIC, r2m, 10U);
+		if (r->have_util) {
+			memcpy(apm, bssid, 6U);
+			apm[6] = r->utilization;
+			put_be16(apm + 7U, nsta);
+			apm[9] = 0; /* No estimated service parameters available. */
+			(void)zmesh_cmdu_put_tlv(&w, ZMESH_TLV_AP_METRICS, apm, 10U);
+		}
+		if (r->have_airtime) {
+			memcpy(r2m, r->ruid, 6U);
+			r2m[6] = r->noise_rcpi;
+			r2m[7] = r->tx_airtime;
+			r2m[8] = r->rx_self;
+			r2m[9] = r->rx_other;
+			(void)zmesh_cmdu_put_tlv(&w, ZMESH_TLV_PROFILE2_RADIO_METRIC, r2m, 10U);
+		}
 	}
 
 	for (j = 0U; stas && j < sta_count && j < ZMESH_MAX_AGENT_STAS; ++j) {
@@ -1213,10 +1211,10 @@ zmesh_err_t zmesh_1905_build_ap_metrics_resp(uint8_t *buf, size_t cap, size_t *o
 		memcpy(slm, stas[j].mac, 6U);
 		slm[6] = 1U;
 		memcpy(slm + 7U, stas[j].bssid, 6U);
-		put_be32(slm + 13U, 50U); /* 50ms measurement age */
+		put_be32(slm + 13U, 0U); /* refreshed for this query */
 		put_be32(slm + 17U, (uint32_t)stas[j].tx_mbps);
 		put_be32(slm + 21U, (uint32_t)stas[j].rx_mbps);
-		slm[25] = stas[j].rcpi ? stas[j].rcpi : 120U;
+		slm[25] = stas[j].rssi_dbm ? stas[j].rcpi : 255U;
 		(void)zmesh_cmdu_put_tlv(&w, ZMESH_TLV_ASSOC_STA_LINK_METRIC, slm, 26U);
 	}
 	return zmesh_cmdu_finish(&w, out_len);
@@ -1638,7 +1636,9 @@ zmesh_err_t zmesh_wsc_build_m2_cmdu(struct zmesh_wsc_session *sess,
 	slen = strnlen(intent->ssid, 32U);
 	plen = strnlen(intent->passphrase, 64U);
 	/* FG-QWRT-009: Unified ZMESH_AKM_* <-> WSC_ATTR_AUTH_TYPE encoding */
-	if (plen == 0U || (intent->akm_mask & ZMESH_AKM_OPEN) != 0U) {
+	if ((plen == 0U) != (intent->akm_mask == ZMESH_AKM_OPEN))
+		return ZMESH_ERR_INVAL;
+	if (intent->akm_mask == ZMESH_AKM_OPEN) {
 		auth_type = WSC_AUTH_OPEN;
 		encr_type = 0x0001U;
 	} else if ((intent->akm_mask & ZMESH_AKM_PSK2_SAE) == ZMESH_AKM_PSK2_SAE) {
@@ -1827,7 +1827,7 @@ zmesh_err_t zmesh_wsc_parse_m2_tlv(struct zmesh_wsc_session *sess,
 	}
 
 	ssid = wsc_find_attr(plain_ptr, parse_len, WSC_ATTR_SSID, &ssid_l);
-	if (!ssid || ssid_l == 0U || ssid_l > 32U)
+	if (!ssid || ssid_l == 0U || ssid_l > 32U || memchr(ssid, 0, ssid_l))
 		return ZMESH_ERR_PARSE;
 
 	memset(intent_out, 0, sizeof(*intent_out));
@@ -1845,20 +1845,26 @@ zmesh_err_t zmesh_wsc_parse_m2_tlv(struct zmesh_wsc_session *sess,
 
 	psk = wsc_find_attr(plain_ptr, parse_len, WSC_ATTR_NETWORK_KEY, &psk_l);
 	atype_p = wsc_find_attr(plain_ptr, parse_len, WSC_ATTR_AUTH_TYPE, &at_l);
-	if (psk && psk_l > 0U && psk_l <= 64U) {
-		uint16_t at = (atype_p && at_l == 2U) ? get_be16(atype_p) : WSC_AUTH_WPA2PSK;
-
+	const uint8_t *encr = wsc_find_attr(plain_ptr, parse_len, WSC_ATTR_ENCR_TYPE, &l);
+	if (!atype_p || at_l != 2 || !encr || l != 2)
+		return ZMESH_ERR_PARSE;
+	uint16_t at = get_be16(atype_p);
+	if (at == WSC_AUTH_OPEN) {
+		if (get_be16(encr) != 1 || psk_l)
+			return ZMESH_ERR_INVAL;
+		intent_out->akm_mask = ZMESH_AKM_OPEN;
+	} else {
+		if (get_be16(encr) != 8 || !psk || !psk_l || psk_l > 64 ||
+		    memchr(psk, 0, psk_l))
+			return ZMESH_ERR_INVAL;
+		switch (at) {
+		case WSC_AUTH_WPA2PSK: intent_out->akm_mask = ZMESH_AKM_PSK2; break;
+		case WSC_AUTH_SAE: intent_out->akm_mask = ZMESH_AKM_SAE; break;
+		case WSC_AUTH_WPA2PSK_SAE: intent_out->akm_mask = ZMESH_AKM_PSK2_SAE; break;
+		default: return ZMESH_ERR_UNSUPPORTED;
+		}
 		memcpy(intent_out->passphrase, psk, psk_l);
 		intent_out->passphrase[psk_l] = '\0';
-		/* FG-QWRT-009: Unified ZMESH_AKM_* mapping matching zmeshd */
-		if ((at & WSC_AUTH_WPA2PSK_SAE) == WSC_AUTH_WPA2PSK_SAE)
-			intent_out->akm_mask = ZMESH_AKM_PSK2_SAE;
-		else if ((at & WSC_AUTH_SAE) != 0U)
-			intent_out->akm_mask = ZMESH_AKM_SAE;
-		else
-			intent_out->akm_mask = ZMESH_AKM_PSK2;
-	} else {
-		intent_out->akm_mask = ZMESH_AKM_OPEN;
 	}
 	intent_out->roam_11k = true;
 	intent_out->roam_11v = true;

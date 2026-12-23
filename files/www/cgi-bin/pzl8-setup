@@ -1,0 +1,72 @@
+#!/bin/sh
+# One-time setup on an isolated wired link. No password ever appears in
+# argv, the query string, a temp file or a log. The locked marker is replaced
+# by passwd itself, so this cannot be used to change an existing password.
+umask 077
+export LC_ALL=C
+window=/var/run/pzl8-setup.until
+lock=/var/run/pzl8-setup.lock
+
+reply() {
+	printf 'Status: %s\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n%s\n' "$1" "$2"
+	exit 0
+}
+
+[ "$HTTPS" = on ] && [ "$SERVER_PORT" = 443 ] && [ "$HTTP_HOST" = "$SERVER_ADDR" ] ||
+	reply '403 Forbidden' 'Use HTTPS and the local IPv4 management address.'
+grep -q '^root:!pzl8-setup:' /etc/shadow || reply '403 Forbidden' 'Already configured.'
+if [ "$REQUEST_METHOD" = GET ]; then
+	printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\n\r\n'
+	cat <<'HTML'
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PZ-L8 首次设置</title>
+<h1>PZ-L8 首次设置</h1>
+<p>只保留电脑与本机的直连网线。按住 MESH 键 5 至 9 秒后松开，在 120 秒内设置 root 密码。</p>
+<p>Use a direct Ethernet cable only. Hold MESH for 5–9 seconds, release, then set the root password within 120 seconds.</p>
+<form><label>管理员密码 / Password (12–64 ASCII)<br><input type="password" autocomplete="new-password" required minlength="12" maxlength="64"></label><br>
+<label>再次输入 / Confirm<br><input type="password" autocomplete="new-password" required></label><br>
+<button>保存 / Save</button></form><p role="status"></p>
+<script>
+const form = document.querySelector('form'), statusLine = document.querySelector('[role=status]');
+form.onsubmit = async event => {
+  event.preventDefault();
+  const key = form.elements[0].value;
+  if (!/^[!-~]{12,64}$/.test(key) || form.elements[1].value !== key) {
+    statusLine.textContent = '密码不一致或格式错误。Use 12–64 matching printable ASCII characters without spaces.';
+    return;
+  }
+  try {
+    const response = await fetch(location.pathname, {method:'POST', body:key+'\n', headers:{'Content-Type':'text/plain'}});
+    if (response.ok) location.replace('/cgi-bin/luci/');
+    else statusLine.textContent = await response.text();
+  } catch { statusLine.textContent = '连接失败 / Connection failed'; }
+};
+</script></html>
+HTML
+	exit 0
+fi
+
+[ "$REQUEST_METHOD" = POST ] && [ "$HTTP_ORIGIN" = "https://$HTTP_HOST" ] &&
+	[ "$CONTENT_TYPE" = text/plain ] || reply '403 Forbidden' 'Invalid request.'
+case "$CONTENT_LENGTH" in
+	[1-6][0-9]) ;;
+	*) reply '400 Bad Request' 'Invalid length.' ;;
+esac
+IFS= read -r key || reply '400 Bad Request' 'Incomplete request.'
+[ "${#key}" -ge 12 ] && [ "${#key}" -le 64 ] && [ "$CONTENT_LENGTH" -eq "$((${#key}+1))" ] ||
+	reply '400 Bad Request' 'Invalid length.'
+case "$key" in *[![:graph:]]*) reply '400 Bad Request' 'Invalid character.' ;; esac
+
+mkdir "$lock" 2>/dev/null || reply '409 Conflict' 'Setup already in progress.'
+trap 'rmdir "$lock"' EXIT
+now=$(cut -d. -f1 /proc/uptime)
+until_time=$(cat "$window" 2>/dev/null)
+[ -n "$until_time" ] && [ "$now" -lt "$until_time" ] && grep -q '^root:!pzl8-setup:' /etc/shadow ||
+	reply '403 Forbidden' '请按住 MESH 5–9 秒再松开 / Hold MESH for 5–9 seconds first.'
+rm -f "$window" || reply '500 Internal Server Error' 'Cannot close setup window.'
+# BusyBox passwd reads each prompt independently, as in OpenWrt 50-root-passwd.
+(printf '%s\n' "$key"; sleep 1; printf '%s\n' "$key") | passwd root >/dev/null 2>&1 ||
+	reply '500 Internal Server Error' 'Password setup failed.'
+sync
+reply '200 OK' 'OK'

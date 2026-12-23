@@ -6,91 +6,54 @@
 START=94
 PROG="qca-nss-drv"
 
-log_msg() {
-
-  local irq_name="$1" affinity="$2" occurrence="$3" irq="$4"
-
-  msg="$(printf "Pinning IRQ($irq) %-24s to CPU ${affinity}\n" "$irq_name")"
-
-  [[ $irq_name =~ "nss" ]] && msg="$msg (NSS Core $((occurrence - 1)))"
-
-  logger -t "$PROG" "$msg"
+# Return the online CPU ids in order (including sparse ranges).
+online_cpus() {
+  awk -F, '{
+    for (i=1; i<=NF; i++) {
+      n=split($i, r, "-")
+      for (c=r[1]; c<=r[n]; c++) print c
+    }
+  }' /sys/devices/system/cpu/online
 }
 
-######################################################################
-### Takes a comma, space separated, or range list of CPU numbers and
-## returns a bitmask of CPUs.
-## cpus_to_bitmask "0,1,2,3" -> f
-## cpus_to_bitmask "0 1 2 3" -> f
-## cpus_to_bitmask "0-3"     -> f
-## cpus_to_bitmask "3"       -> 8
-#######################################################################
-
-cpus_to_bitmask() {
-
-  local bitmask=0
-  # shellcheck disable=2048
-  for range in ${*//,/ }; do
-    start="${range%-*}"
-    end="${range#*-}"
-    if [ -z "$end" ]; then
-      bitmask="$((bitmask | 1 << start))"
-    else
-      bitmask="$((bitmask | (2 ** (end - start + 1) - 1) << start))"
-    fi
+# Map the original four-core preferences to the actual online set.
+affinity_mask() {
+  local requested="$1" index cpu bitmask=0
+  set -- $cpus
+  [ "$#" -gt 0 ] || return 1
+  for index in ${requested//,/ }; do
+    index=$((index % $#))
+    for cpu in "$@"; do
+      if [ "$index" -eq 0 ]; then
+        bitmask=$((bitmask | (1 << cpu)))
+        break
+      fi
+      index=$((index - 1))
+    done
   done
-  printf '%x' $bitmask
+  printf '%x' "$bitmask"
 }
-
-######################################################################
-### Takes a bitmask of CPUs and returns a space separated list of
-## CPU numbers.
-## bitmask_to_cpus f -> 0 1 2 3
-######################################################################
-
-bitmask_to_cpus() {
-
-  [ "${1:0:2}" != "0x" ] && set -- "0x$1"
-  local bitmask="$(printf '%d' "$1")"
-
-  local cpus=""
-  for i in $(seq 0 63); do
-    if [ $((bitmask & 1)) -ne 0 ]; then
-      cpus="$cpus $i"
-    fi
-    bitmask=$((bitmask >> 1))
-  done
-  echo "${cpus# }"
-}
-
-######################################################################
-### Sets the affinity of the IRQs with the given name to the given CPU.
-## first argument: IRQ name ("nss_queue0")
-## second argument: CPU number
-## third argument: occurrence of the IRQ name
-##                 since NSS core 0/1 share the same IRQ names
-## set_affinity "nss_queue0" 1 1
 
 set_affinity() {
-
-  local irq_name="$1" affinity="$2" occurrence="${3:-1}" bitmask
-
-  awk -v irq_name="$irq_name" -v occurrence="$occurrence" '
-    BEGIN{count=0}
-    $NF==irq_name {
-      if(++count==occurrence){
-        sub(/:$/,"",$1)
-        print $1
-      }
-  }' /proc/interrupts | while read -r irq; do
-    $enable_log && {
-      log_msg "$irq_name" "$affinity" "$occurrence" "$irq"
-    }
-    bitmask=$(cpus_to_bitmask "$affinity") && echo "$bitmask" > /proc/irq/"$irq"/smp_affinity
-  done
+  local irq_name="$1" occurrence="${3:-1}" mask irq
+  mask=$(affinity_mask "$2") || return 1
+  irq=$(awk -v name="$irq_name" -v n="$occurrence" '
+    $NF == name && ++count == n { sub(/:$/, "", $1); print $1; exit }
+  ' /proc/interrupts)
+  [ -n "$irq" ] || return 0
+  if ! echo "$mask" > "/proc/irq/$irq/smp_affinity"; then
+    logger -t "$PROG" "failed to set IRQ $irq ($irq_name) affinity mask $mask"
+    return 1
+  fi
+  if $enable_log; then
+    logger -t "$PROG" "IRQ $irq ($irq_name) affinity mask $mask"
+  fi
 }
 
 enable_rps() {
+  local cpus
+  cpus=$(online_cpus) || return 1
+  [ -n "$cpus" ] || return 1
 
   # NSS Core 0 : 4 nss queues to each core
   set_affinity "nss_queue0"                 0 1
@@ -127,12 +90,13 @@ enable_rps() {
   set_affinity 'ath10k_pci'               2,3 1
 
   # Enable NSS RPS
-  sysctl -w dev.nss.rps.enable=1 >/dev/null 2>&1
+  sysctl -w dev.nss.rps.enable=1 >/dev/null 2>&1 || logger -t "$PROG" "could not enable NSS RPS"
 }
 
 start() {
 
   local enable_rps
+  [ ! -e /etc/nss-disabled ] && [ ! -e /tmp/pzl8-nss-disabled ] || return 0
 
   config_load     nss
   config_get      enable_rps "general" enable_rps 1

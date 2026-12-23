@@ -1,6 +1,17 @@
 #!/bin/sh
-# Consume the button event so a Mesh request never opens AP WPS.
-if [ "$ACTION" = released ]; then
-	/etc/init.d/zmesh-agent pair || logger -t zmesh-agent "Agent is not running"
-fi
+# Consume all events so neither timeout nor release can fall through to WPS.
+[ "$ACTION" = released ] || exit 0
+case "$SEEN" in
+	0|1|2)
+		/etc/init.d/zmesh-agent pair || logger -t zmesh-agent "Agent is not running"
+		;;
+	5|6|7|8|9)
+		# Only a factory-locked account can be provisioned. A long press
+		# never starts pairing, resets passwords or changes configured units.
+		grep -q '^root:!pzl8-setup:' /etc/shadow || exit 0
+		umask 077
+		now=$(cut -d. -f1 /proc/uptime) || exit 0
+		echo "$((now + 120))" > /var/run/pzl8-setup.until
+		;;
+esac
 exit 0

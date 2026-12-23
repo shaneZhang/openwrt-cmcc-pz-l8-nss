@@ -22,7 +22,12 @@ in place.
 The HX5 Mesh page saves the network profile and calls `zmesh-ctl sync`.
 The agent validates PREPARE without writing UCI. A Renew triggers WSC for
 both bands. The agent applies a unified M2 or both per-band credentials in
-one UCI commit and reloads Wi-Fi only on change. It also requests a fresh
+one UCI commit. A complete profile is validated before a new binding is
+saved. If the wireless commit then fails, the pinned controller can retry.
+A marker in `/var/run` survives service restarts until `wifi reload` succeeds.
+Status distinguishes `configured` (UCI), `reload_pending` and `ft_policy_known`.
+The reported radios show what iw can currently observe. Missing FT policy
+triggers an earlier search after 15 seconds. It also requests a fresh
 profile after startup, after a missed Renew and every 120 seconds. An
 unavailable controller leaves the last working configuration in place.
 
@@ -35,7 +40,8 @@ to start the APs. DFS channel checks can delay 5 GHz.
 
 From the repository root run the standalone tests, or supply an HX5
 checkout to compile its actual controller and test split-band messages
-and automatic 802.11r selection.
+and automatic 802.11r selection. It applies the [companion patches](../../compat/hx5/README.md)
+to a private copy of the controller sources. It leaves the checkout unchanged.
 
 ```sh
 feed/zmesh-agent/tests/run.sh

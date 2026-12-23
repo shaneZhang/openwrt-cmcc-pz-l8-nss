@@ -4,6 +4,11 @@ The board has two ways back and they want different things. Getting that wrong
 turned one bad boot into an afternoon, so this is what its own bootloader
 actually does, read out of `mtd11-APPSBL.bin`.
 
+**Check the layout before choosing an image.** Regular upgrades and the plain
+FIT require a single 110 MiB rootfs. On factory A/B, older plain scripts erase
+from 0x900000 to 0x7700000, including 52 MiB of the second slot. Never upload
+them to an A/B unit. If uncertain, stop and read the partition table first.
+
 ## sysupgrade, from a system that still runs
 
 `sysupgrade -n <image>-squashfs-sysupgrade.bin`. That file is already a tar with
@@ -97,14 +102,25 @@ python3 scripts/mkrecovery.py <image>-squashfs-factory.ubi recovery.fit
 curl -F "firmware=@recovery.fit" http://192.168.10.10/
 ```
 
-Then power-cycle without touching the button.
+The script resets only after a successful read-back comparison. A web upload
+confirmation does not prove success. On failure inspect the serial console
+before rebooting. Do not interrupt an erase or write.
+
+Both variants check the two SMEM table copies and extract the FIT subimages
+with verification enabled before the first erase. The build checks UBI headers,
+layout CRCs, volume geometry and kernel/SquashFS signatures. Verify the
+release SHA-256 separately. Embedded CRCs only detect accidental damage.
+The script requires U-Boot support for verified imxtract, nand read and cmp.b.
+A different MIBIB, unsupported command or failed check must halt recovery.
 
 ### The `-116m` variant: converting a genuine factory (A/B) board
 
-A genuine factory PZ-L8 is **A/B**: its MIBIB has `rootfs` (58 MiB) and
-`rootfs_1` (58 MiB), not the single 110 MiB `rootfs` this project targets. The
-plain `-uboot-recovery.fit` still boots there — our UBI is ~16 MiB and fits in
-58 MiB — but `rootfs_1` is left as dead space and the layout stays A/B.
+A genuine factory PZ-L8 is **A/B**, with 58 MiB each in `rootfs` and
+`rootfs_1`. The plain FIT checks for the single-110 MiB table and refuses
+to convert the device. The conversion guard expects the documented boot-chain
+entries followed by these two slots in both redundant 17-entry SMEM tables.
+Hardware revisions with a different layout are unsupported. Never bypass the
+check. Back up the board's own partition table and calibration data first.
 
 `*-uboot-recovery-116m.fit` (from `mkrecovery.py <ubi> <out> <mibib.bin>` with
 `scripts/pz-l8-116m-mibib.bin`) writes the 110 MiB partition table first, then
@@ -118,8 +134,7 @@ mismatch.
 
 **Writing MIBIB is the one step that can hard-brick.** If power is lost during
 the ~1 s MIBIB write, the SBL finds no partition table and only USB download mode
-or JTAG brings it back. Use the plain `.fit` unless you specifically want the
-A/B → 110 MiB conversion. If you do, don't pull power during it; a serial console
+or JTAG brings it back. Only run the conversion if you accept that risk. Using a serial console
 (the nwrt `tftpboot` + `flash 0:MIBIB` route) or writing MIBIB from a RAM-booted
 Linux with `nandwrite` + read-back are lower-risk only because they are
 observable step by step.
@@ -161,8 +176,7 @@ This is the **converted / test-board layout** (single 110 MiB `rootfs`, no
 `rootfs_1`), which is what the plain recovery FIT and `platform.sh` assume. A
 **genuine factory board is A/B** instead — `rootfs` 0x900000 (58 MiB) and
 `rootfs_1` 0x4300000 (58 MiB), confirmed on a real unit — and its BOOTCONFIG can
-select the `_1` copy of the boot chain. Use `*-uboot-recovery-116m.fit` (above)
-to bring such a board to this single-110M layout. The test board's U-Boot env is
+select the `_1` copy of the boot chain. See the conversion risks above before choosing a recovery path. The test board's U-Boot env is
 `bootcmd=bootipq, bootdelay=1, new_rootfs0=1, sysfail=0`.
 
 The generated script erases the whole rootfs partition before writing, which is

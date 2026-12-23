@@ -1,0 +1,15 @@
+--- a/package/fxfall/zmesh/zmesh/src/daemon/zmeshd_main.c
++++ b/package/fxfall/zmesh/zmesh/src/daemon/zmeshd_main.c
+@@ -4198,6 +4198,12 @@
+ 		bool is_new = false;
+ 		int idx = upsert_node_idx(st, &st->rx_ev.node, &is_new);
+ 		if (idx >= 0 && ethertype == ZMESH_ETH_P_1905) {
++			/* Search is also a reconciliation request after a restart or
++			 * dropped FT_CONFIG. Re-send only to this node on the next
++			 * policy pass, after the Response has pinned the controller. */
++			if (st->role == ZMESH_ROLE_CONTROLLER &&
++			    hdr.msg_type == ZMESH_CMDU_AP_AUTOCFG_SEARCH)
++				st->node_ft_pushed[idx] = -1;
+ 			parse_assoc_clients_tlv(st, idx, &st->rx_tlvs);
+ 			if (hdr.msg_type == ZMESH_CMDU_ASSOC_STA_METRICS_R ||
+ 			    hdr.msg_type == ZMESH_CMDU_AP_METRICS_RESP)

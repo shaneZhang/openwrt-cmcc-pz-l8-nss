@@ -296,31 +296,22 @@ static void pzl8_flush_one_if(const char *ifn, const char *sta_s)
 }
 
 static zmesh_err_t pzl8_assoc_ctrl(const uint8_t sta_mac[6], const char *ifname,
-				   bool block_sta, char *log_buf, size_t log_sz)
+				   uint32_t ban_ms, char *log_buf, size_t log_sz)
 {
-	char obj[48], payload[96], sta_s[18];
-	char *av[6];
+	char obj[48], payload[112], addr[18];
+	char *cmd[] = { "ubus", "call", obj, "del_client", payload, NULL };
 
 	if (!sta_mac || !managed(ifname))
 		return ZMESH_ERR_INVAL;
-	zmesh_format_mac(sta_mac, sta_s);
-	(void)snprintf(obj, sizeof(obj), "hostapd.%.15s",
-		       ifname);
-	if (block_sta) {
-		(void)snprintf(payload, sizeof(payload),
-			       "{\"addr\":\"%s\",\"reason\":5,\"deauth\":true,\"ban_time\":15000}",
-			       sta_s);
-		av[0] = "ubus";
-		av[1] = "call";
-		av[2] = obj;
-		av[3] = "del_client";
-		av[4] = payload;
-		av[5] = NULL;
-		(void)run_exec_sync(av);
-	}
-	if (log_buf && log_sz > 0U)
-		(void)snprintf(log_buf, log_sz, "pzl8: assoc_ctrl %s block=%d",
-			       sta_s, block_sta ? 1 : 0);
+	zmesh_format_mac(sta_mac, addr);
+	snprintf(obj, sizeof(obj), "hostapd.%s", ifname);
+	/* ban_only prevents an explicit unban from kicking a rejoined STA. */
+	snprintf(payload, sizeof(payload), "{\"addr\":\"%s\",\"ban_time\":%u,%s}",
+		 addr, (unsigned)ban_ms, ban_ms ? "\"reason\":5,\"deauth\":true" : "\"ban_only\":true");
+	if (run_exec_sync(cmd) != 0)
+		return ZMESH_ERR_IO;
+	if (log_buf && log_sz)
+		snprintf(log_buf, log_sz, "pzl8: %s ban_ms=%u", addr, (unsigned)ban_ms);
 	return ZMESH_OK;
 }
 
@@ -413,6 +404,55 @@ static void read_ssid(const char *s, char out[33])
 	out[n] = 0;
 }
 
+/* Only query survey data when the controller requests metrics. The driver
+ * may omit counters, especially BSS RX. Do not synthesize the missing split. */
+static uint8_t airtime(unsigned long long value, unsigned long long total)
+{
+	return (uint8_t)(255.0 * value / total);
+}
+
+static void read_survey(struct zmesh_radio_ir *r)
+{
+	static char buf[16384];
+	char *cmd[] = { "iw", "dev", r->ifname, "survey", "dump", NULL };
+	char *save = NULL;
+	unsigned long long total = 0, busy = ~0ULL, tx = ~0ULL, rx = ~0ULL, bss = ~0ULL;
+	int noise = 0;
+	bool current = false;
+
+	if (run_exec_capture(cmd, buf, sizeof(buf)))
+		return;
+	for (char *p = strtok_r(buf, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+		p += strspn(p, " \t");
+		if (!strncmp(p, "frequency:", 10)) {
+			if (current)
+				break;
+			current = strstr(p, "[in use]") != NULL;
+		}
+		if (!current)
+			continue;
+		sscanf(p, "noise: %d", &noise);
+		sscanf(p, "channel active time: %llu", &total);
+		sscanf(p, "channel busy time: %llu", &busy);
+		sscanf(p, "channel transmit time: %llu", &tx);
+		sscanf(p, "channel receive time: %llu", &rx);
+		sscanf(p, "channel BSS receive time: %llu", &bss);
+	}
+	if (!total)
+		return;
+	if (busy <= total) {
+		r->have_util = true;
+		r->utilization = airtime(busy, total);
+	}
+	if (noise < 0 && noise >= -127 && tx <= total && rx <= total && bss <= rx) {
+		r->have_airtime = true;
+		r->noise_rcpi = pzl8_dbm_to_rcpi(noise);
+		r->tx_airtime = airtime(tx, total);
+		r->rx_self = airtime(bss, total);
+		r->rx_other = airtime(rx - bss, total);
+	}
+}
+
 /* Report the running AP (including the ACS-selected channel), never a
  * fabricated BSSID derived from the bridge MAC or an assumed phy order. */
 static bool read_ap(int band, struct zmesh_radio_ir *r)
@@ -502,10 +542,31 @@ static zmesh_err_t flush_sta(const uint8_t mac[6], const char *old_ifname,
 	return ZMESH_OK;
 }
 
-void pzl8_schedule_reload(void)
+static bool reload_pending(void)
 {
-	/* Coalesce an FT change and an immediately following WSC update. */
+	return reload_due != 0;
+}
+
+void pzl8_resume_reload(void)
+{
+	/* /var/run survives procd restarts. A full boot reads UCI itself. */
+	if (!access(PZL8_RELOAD_MARKER, F_OK))
+		reload_due = zmesh_mono_ms() + 500;
+}
+
+bool pzl8_schedule_reload(void)
+{
+	int fd = open(PZL8_RELOAD_MARKER, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return false;
+	close(fd);
 	reload_due = zmesh_mono_ms() + 500;
+	return true;
+}
+
+static zmesh_err_t bind_controller(uint8_t mac[6])
+{
+	return pzl8_controller(mac, true) == 1 ? ZMESH_OK : ZMESH_ERR_IO;
 }
 
 void pzl8_maintenance(struct zmesh_agent_ctx *ag, uint64_t now)
@@ -517,6 +578,8 @@ void pzl8_maintenance(struct zmesh_agent_ctx *ag, uint64_t now)
 			reload_due = now + 5000;
 			return;
 		}
+		if (unlink(PZL8_RELOAD_MARKER) && errno != ENOENT)
+			fprintf(stderr, "zmesh-agent: could not remove reload marker\n");
 		reload_due = 0;
 		if (have_neighbors)
 			nr_due = zmesh_mono_ms() + 3000;
@@ -529,8 +592,11 @@ const struct zmesh_agent_backend_ops pzl8_backend = {
 	.id = "pzl8",
 	.name = "CMCC PZ-L8 (ath11k)",
 	.probe_radios = probe,
+	.survey = read_survey,
 	.collect_stas = stations,
 	.configure = pzl8_configure,
+	.bind_controller = bind_controller,
+	.reload_pending = reload_pending,
 	.send_btm = pzl8_send_btm,
 	.flush_sta = flush_sta,
 	.assoc_ctrl = pzl8_assoc_ctrl,

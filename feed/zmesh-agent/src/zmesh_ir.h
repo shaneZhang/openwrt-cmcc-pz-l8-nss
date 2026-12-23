@@ -99,6 +99,8 @@ struct zmesh_radio_ir {
 	uint16_t        bw_mhz;
 	uint8_t         max_nss;
 	int8_t          txpower_dbm;
+	bool            have_util, have_airtime;
+	uint8_t         utilization, noise_rcpi, tx_airtime, rx_self, rx_other;
 	bool            aux_iot;
 	zmesh_dialect_t dialect;
 	char            phy_name[16];  /* e.g. wifi0 / phy0 */

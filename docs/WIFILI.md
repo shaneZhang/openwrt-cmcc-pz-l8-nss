@@ -290,23 +290,19 @@ A measured boot:
 loaded yet, so the ordering is a latency optimisation rather than a
 correctness requirement — but it is what keeps WiFi registration on time.
 
-`scripts/arm-wifili-nss.sh` is still there for a box that booted disarmed. It
-refuses to run if the probe is already loaded, which on a normal boot it is.
-
 ### If a boot goes wrong
 
-`nss-failsafe` runs at START=05, before kmodloader, and arms
-`/etc/nss-wifi-pending`. `nss-offload` clears it once `eth0` has carrier. A
-boot that hangs, or that comes up with the LAN dead, never clears it — so the
-next boot finds it still armed, rewrites `34-ath11k-nss` to `ath11k
-frame_mode=2` and writes `/etc/nss-wifi-disabled`. One bad boot disarms the
-WiFi handover without needing anything to work.
+At S05, `nss-failsafe` arms `/etc/nss-boot-pending` before S10 kmodloader.
+At S99, `nss-offload` tunes the buffers and schedules a health check. The
+check clears the marker when NSS stats exist and eth0 is administratively up.
+No cable is required. An orderly shutdown also clears the marker.
 
-    rm /etc/nss-wifi-disabled && reboot        # re-arm
-
-It is deliberately a separate pair of flags from the ones `nss-offload` keeps
-for the ECM stack: the wired offload works and is not what changed, so a bad
-WiFi boot must not switch it off.
+An unconfirmed boot causes the next boot to set `/etc/nss-disabled` and bind
+a temporary blacklist over `/etc/modules.conf`. Because ath11k depends on
+qca-nss-drv, recovery is wired only. The low-level Ethernet data plane stays
+loaded. ECM, IRQ tuning and late NSS tuning skip that boot. After diagnosing
+the failure over Ethernet, remove `/etc/nss-disabled` and reboot to re-arm.
+The historical standalone probe helper does not apply to this integrated driver.
 
 ## Against the vendor driver
 

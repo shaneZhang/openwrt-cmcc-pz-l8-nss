@@ -422,7 +422,6 @@ bool zmesh_agent_search_due(const struct zmesh_agent_ctx *ag, uint64_t now_ms)
 
 void zmesh_agent_tick(struct zmesh_agent_ctx *ag, uint64_t now_ms)
 {
-	const struct zmesh_agent_backend_ops *ops = active_ops(ag);
 	size_t i;
 
 	if (!ag)
@@ -437,24 +436,17 @@ void zmesh_agent_tick(struct zmesh_agent_ctx *ag, uint64_t now_ms)
 	/* A short outage can hide both PREPARE and RENEW without expiring
 	 * the controller pin. Periodically reconcile even on a healthy LAN. */
 	if (ag->configured && !ag->config_due &&
-	    now_ms >= ag->last_profile_ms + ZMESH_AGENT_REFRESH_MS)
+	    now_ms >= ag->last_profile_ms + (ag->ft_known ? ZMESH_AGENT_REFRESH_MS : 15000ULL))
 		set_config_due(ag, now_ms);
 	if (ag->pending_2pc_armed && now_ms >= ag->pending_armed_ms +
 	    (uint64_t)ag->pending_deadline_sec * 1000U) {
 		discard_pending(ag);
 		ag->rollbacks_run++;
 	}
-	/* Auto-expire 0x8016 temporary deny-ACL entries (FG-MIR-029 <= 30s safety) */
-	for (i = 0U; i < ZMESH_AGENT_MAX_ACL_BLOCKS; ++i) {
-		struct zmesh_acl_block_slot *s = &ag->acl_blocks[i];
-		if (!s->active)
-			continue;
-		if (now_ms >= s->expire_ms) {
-			if (ops && ops->assoc_ctrl)
-				(void)ops->assoc_ctrl(s->sta_mac, s->ifname, false, NULL, 0U);
-			s->active = false;
-		}
-	}
+	/* hostapd expires its own timer, even across an Agent restart. */
+	for (i = 0; i < ZMESH_AGENT_MAX_ACL_BLOCKS; ++i)
+		if (ag->acl_blocks[i].active && now_ms >= ag->acl_blocks[i].expire_ms)
+			ag->acl_blocks[i].active = false;
 }
 
 /* ---------------- Dual-Mode Protocol Engine ---------------- */
@@ -490,18 +482,24 @@ static void fill_local_telemetry(const struct zmesh_agent_ctx *ag,
 {
 	const struct zmesh_agent_backend_ops *ops = active_ops(ag);
 	size_t i;
-	uint8_t min_rcpi = 220U;
+	uint8_t min_rcpi = 255U;
 	uint64_t now = zmesh_mono_ms();
 
 	memset(tel, 0, sizeof(*tel));
 	tel->radio_count = (uint8_t)ag->radio_count;
 	tel->sta_count   = (uint8_t)ag->sta_count;
-	tel->chan_util   = 0U; /* channel survey unavailable */
+	/* The extension reports the busiest measured AP as a percentage. */
+	for (i = 0; ops && ops->survey && i < ag->radio_count; i++) {
+		struct zmesh_radio_ir r = ag->radios[i];
+		ops->survey(&r);
+		if (r.have_util && r.utilization * 100U / 255U > tel->chan_util)
+			tel->chan_util = r.utilization * 100U / 255U;
+	}
 	for (i = 0U; i < ag->sta_count; ++i) {
 		if (ag->stas[i].rcpi > 0U && ag->stas[i].rcpi < min_rcpi)
 			min_rcpi = ag->stas[i].rcpi;
 	}
-	tel->min_rcpi  = (int8_t)((ag->sta_count > 0U) ? (min_rcpi / 2U) : 0U);
+	tel->min_rcpi  = (int8_t)((min_rcpi <= 220U) ? (min_rcpi / 2U) : 0U);
 	if (ops && ops->detect_backhaul) {
 		tel->link_tier = (uint8_t)ops->detect_backhaul(
 			ag->controller_pinned ? ag->controller_mac : NULL,
@@ -623,10 +621,15 @@ static zmesh_err_t handle_ext_vendor_cmd(struct zmesh_agent_ctx *ag,
 			intent.mdid = 0x5A4DU;
 		}
 
-		discard_pending(ag);
 		if (has_2pc && (tpc.phase != ZMESH_2PC_PREPARE || tpc.tx_id != intent.tx_id))
 			return ZMESH_ERR_INVAL;
 		arc = configure(ag, &intent, 1, !has_2pc);
+		if (arc == ZMESH_OK) {
+			discard_pending(ag);
+			ag->wsc_superseded = true;
+			if (!has_2pc)
+				ag->ft_known = true;
+		}
 		if (has_2pc) {
 			/* A missed multicast Renew must not strand an online AP. */
 			set_config_due(ag, zmesh_mono_ms());
@@ -658,6 +661,7 @@ static zmesh_err_t handle_ext_vendor_cmd(struct zmesh_agent_ctx *ag,
 		if (!ag->pending_2pc_armed || ag->pending_tx_id != tpc.tx_id)
 			return ZMESH_ERR_NOENT;
 		if (tpc.phase == ZMESH_2PC_ROLLBACK) {
+			ag->wsc_superseded = true;
 			discard_pending(ag);
 			ag->rollbacks_run++;
 		} else if (tpc.phase == ZMESH_2PC_COMMIT) {
@@ -759,7 +763,9 @@ static zmesh_err_t handle_ext_vendor_cmd(struct zmesh_agent_ctx *ag,
 			if (ag->pending_2pc_armed) {
 				ag->staged_intent.roam_11r = ftc.enable;
 				ag->staged_intent.mdid = ftc.mdid;
+				return ZMESH_OK;
 			}
+			ag->ft_known = true;
 			if (ag->ft_enabled == ftc.enable && ag->mdid == ftc.mdid)
 				return ZMESH_OK;
 			ag->ft_enabled = ftc.enable;
@@ -783,68 +789,65 @@ static zmesh_err_t handle_ext_vendor_cmd(struct zmesh_agent_ctx *ag,
 	return ZMESH_OK;
 }
 
-static void handle_assoc_ctrl_tlv(struct zmesh_agent_ctx *ag,
-				  const struct zmesh_tlv_span *tlv)
+static zmesh_err_t handle_assoc_ctrl_tlv(struct zmesh_agent_ctx *ag,
+					 const struct zmesh_tlv_span *tlv)
 {
 	const struct zmesh_agent_backend_ops *ops = active_ops(ag);
-	char ifname[16] = "";
-	uint8_t ctrl;
-	uint16_t valid_sec;
-	uint8_t nsta, k;
-	size_t pos = 10U, i;
-	uint64_t now_ms;
+	const char *ifname = NULL;
+	uint64_t now = zmesh_mono_ms();
 
-	if (!ag || !tlv || tlv->len < 16U)
-		return;
-	if (ag->radio_count == 0U)
+	if (!ops || !ops->assoc_ctrl)
+		return ZMESH_ERR_UNSUPPORTED;
+	if (!tlv || tlv->len < 16 || tlv->val[6] > 2 ||
+	    tlv->len != 10U + 6U * tlv->val[9])
+		return ZMESH_ERR_PARSE;
+	if (!ag->radio_count)
 		(void)zmesh_agent_refresh_telemetry(ag);
-
-	for (i = 0U; i < ag->radio_count; ++i) {
-		if (memcmp(ag->radios[i].bssid, tlv->val, 6U) == 0 ||
-		    memcmp(ag->radios[i].ruid, tlv->val, 6U) == 0) {
-			(void)snprintf(ifname, sizeof(ifname), "%s", ag->radios[i].ifname);
+	for (size_t i = 0; i < ag->radio_count; i++) {
+		if (!memcmp(ag->radios[i].bssid, tlv->val, 6)) {
+			ifname = ag->radios[i].ifname;
 			break;
 		}
 	}
-	ctrl = tlv->val[6]; /* 0x00=Block, 0x01=Unblock, 0x02=TimedBlock */
-	valid_sec = (uint16_t)(((uint16_t)tlv->val[7] << 8) | tlv->val[8]);
-	if (valid_sec == 0U || valid_sec > 30U)
-		valid_sec = 30U;
-	nsta = tlv->val[9];
-	now_ms = zmesh_mono_ms();
-
-	for (k = 0U; k < nsta && pos + 6U <= tlv->len; ++k, pos += 6U) {
-		const uint8_t *smac = tlv->val + pos;
-		bool block = (ctrl != 0x01U);
-
-		if (ops && ops->assoc_ctrl)
-			(void)ops->assoc_ctrl(smac, ifname, block, NULL, 0U);
-		for (i = 0U; i < ZMESH_AGENT_MAX_ACL_BLOCKS; ++i) {
+	if (!ifname)
+		return ZMESH_ERR_NOENT;
+	uint32_t seconds = ((uint32_t)tlv->val[7] << 8) | tlv->val[8];
+	/* Retain the 30s safety bound. Reject longer requests explicitly. */
+	if (tlv->val[6] == 1)
+		seconds = 0;
+	else if (seconds > 30)
+		return ZMESH_ERR_INVAL;
+	else if (!seconds)
+		seconds = 30;
+	for (size_t pos = 10; pos < tlv->len; pos += 6)
+		if (!zmesh_is_verified_unicast_bssid(tlv->val + pos))
+			return ZMESH_ERR_INVAL;
+	for (size_t pos = 10; pos < tlv->len; pos += 6) {
+		const uint8_t *mac = tlv->val + pos;
+		struct zmesh_acl_block_slot *slot = NULL;
+		for (size_t i = 0; i < ZMESH_AGENT_MAX_ACL_BLOCKS; i++) {
 			struct zmesh_acl_block_slot *s = &ag->acl_blocks[i];
-			if (s->active && memcmp(s->sta_mac, smac, 6U) == 0) {
-				if (!block) {
-					s->active = false;
-				} else {
-					s->expire_ms = now_ms + ((uint64_t)valid_sec * 1000ULL);
-				}
+			if (s->active && !memcmp(s->sta_mac, mac, 6) &&
+			    !memcmp(s->bssid, tlv->val, 6)) {
+				slot = s;
 				break;
 			}
+			if (!slot && (!s->active || now >= s->expire_ms))
+				slot = s;
 		}
-		if (block) {
-			for (i = 0U; i < ZMESH_AGENT_MAX_ACL_BLOCKS; ++i) {
-				if (!ag->acl_blocks[i].active) {
-					ag->acl_blocks[i].active = true;
-					memcpy(ag->acl_blocks[i].sta_mac, smac, 6U);
-					(void)snprintf(ag->acl_blocks[i].ifname,
-						       sizeof(ag->acl_blocks[i].ifname),
-						       "%s", ifname);
-					ag->acl_blocks[i].expire_ms =
-						now_ms + ((uint64_t)valid_sec * 1000ULL);
-					break;
-				}
-			}
+		if (seconds && !slot)
+			return ZMESH_ERR_NOSPC;
+		zmesh_err_t rc = ops->assoc_ctrl(mac, ifname, seconds * 1000, NULL, 0);
+		if (rc != ZMESH_OK)
+			return rc;
+		if (slot) {
+			slot->active = seconds != 0;
+			memcpy(slot->sta_mac, mac, 6);
+			memcpy(slot->bssid, tlv->val, 6);
+			slot->expire_ms = now + seconds * 1000;
 		}
 	}
+	return ZMESH_OK;
 }
 
 zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
@@ -919,6 +922,7 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 						     ++ag->mid_seq, &ext,
 						     reply_buf, reply_cap, reply_len);
 			if (rc == ZMESH_OK) {
+				ag->wsc_superseded = false;
 				ag->wsc_inflight_until_ms = now_ms + 5000ULL;
 				ag->tx_frames++;
 			}
@@ -943,8 +947,10 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 		/* Debounce back-to-back Renews so in-flight WSC DH keypair is not overwritten */
 		if (ag->controller_pinned &&
 		    memcmp(ag->controller_mac, src_mac, 6U) == 0 &&
-		    ag->wsc_inflight_until_ms > now_ms)
+		    ag->wsc_inflight_until_ms > now_ms) {
+			ag->wsc_superseded = true;
 			return ZMESH_OK;
+		}
 
 		pin_controller(ag, src_mac, now_ms);
 		ag->wsc_inflight_until_ms = 0ULL;
@@ -959,6 +965,7 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 						     ++ag->mid_seq, &ext,
 						     reply_buf, reply_cap, reply_len);
 			if (rc == ZMESH_OK) {
+				ag->wsc_superseded = false;
 				ag->wsc_inflight_until_ms = now_ms + 5000ULL;
 				ag->tx_frames++;
 			}
@@ -977,6 +984,12 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 		size_t count = 0;
 		if (!ag->wsc.active)
 			return ZMESH_ERR_NOENT;
+		/* A PREPARE or another Renew arrived after our M1. Its policy and
+		 * credentials must never be consumed by the older reply. */
+		if (ag->wsc_superseded || now_ms >= ag->wsc_inflight_until_ms) {
+			rc = ZMESH_ERR_NOENT;
+			goto done;
+		}
 		for (size_t ti = 0; ti < tlvs->count; ti++) {
 			const struct zmesh_tlv_span *t = &tlvs->items[ti];
 			if (t->type != ZMESH_TLV_WSC)
@@ -996,8 +1009,23 @@ zmesh_err_t zmesh_agent_handle_cmdu(struct zmesh_agent_ctx *ag,
 				ag->staged_intent.mdid : ag->mdid;
 			count++;
 		}
+		const struct zmesh_agent_backend_ops *ops = active_ops(ag);
+		if (ops && ops->bind_controller && !ag->binding_saved) {
+			/* Validate the complete M2 first. Persist the binding before
+			 * publishing either band. A crash between files then causes a
+			 * pinned retry on startup, never an unbound Wi-Fi change. */
+			rc = configure(ag, profiles, count, false);
+			if (rc != ZMESH_OK)
+				goto done;
+			rc = ops->bind_controller(ag->controller_mac);
+			if (rc != ZMESH_OK)
+				goto done;
+			ag->binding_saved = true;
+		}
 		rc = configure(ag, profiles, count, true);
 		if (rc == ZMESH_OK) {
+			if (ag->pending_2pc_armed)
+				ag->ft_known = true;
 			discard_pending(ag);
 			ag->wsc_completed++;
 			ag->last_profile_ms = now_ms;
@@ -1039,6 +1067,9 @@ done:
 		if (!reply_buf || reply_cap == 0U)
 			return ZMESH_OK;
 		(void)zmesh_agent_refresh_telemetry(ag);
+		const struct zmesh_agent_backend_ops *ops = active_ops(ag);
+		for (size_t i = 0; ops && ops->survey && i < ag->radio_count; i++)
+			ops->survey(&ag->radios[i]);
 		rc = zmesh_1905_build_ap_metrics_resp(reply_buf, reply_cap, reply_len,
 						      hdr.mid, ag->radios, ag->radio_count,
 						      ag->stas, ag->sta_count);
@@ -1087,8 +1118,9 @@ done:
 		if (!ag->controller_pinned ||
 		    memcmp(ag->controller_mac, src_mac, 6U) != 0)
 			return ZMESH_ERR_AUTH;
-		if (ac)
-			handle_assoc_ctrl_tlv(ag, ac);
+		rc = handle_assoc_ctrl_tlv(ag, ac);
+		if (rc != ZMESH_OK)
+			return rc;
 		if (reply_buf && reply_cap >= 32U) {
 			if (zmesh_1905_build_ack(reply_buf, reply_cap, reply_len, hdr.mid) == ZMESH_OK)
 				ag->tx_frames++;
@@ -1155,6 +1187,7 @@ size_t zmesh_agent_dump_status_json(const struct zmesh_agent_ctx *ag,
 
 	if (!ag || !out || out_sz < 64U)
 		return 0U;
+	const struct zmesh_agent_backend_ops *ops = active_ops(ag);
 	zmesh_format_mac(ag->al_mac, al_s);
 	zmesh_format_mac(ag->controller_mac, ctrl_s);
 	zmesh_json_escape(elog, sizeof(elog), ag->last_log);
@@ -1164,6 +1197,7 @@ size_t zmesh_agent_dump_status_json(const struct zmesh_agent_ctx *ag,
 		     "{\"al_mac\":\"%s\",\"controller_mac\":\"%s\","
 		     "\"controller_pinned\":%s,\"configured\":%s,\"sync_pending\":%s,"
 		     "\"proto_mode\":\"%s\",\"backend\":\"%s\",\"model\":\"%s\","
+		     "\"reload_pending\":%s,\"ft_policy_known\":%s,"
 		     "\"pending_2pc\":%s,\"pending_tx_id\":%u,"
 		     "\"rx_frames\":%llu,\"tx_frames\":%llu,\"wsc_completed\":%llu,"
 		     "\"ext_upgrades\":%llu,\"intents_applied\":%llu,"
@@ -1175,6 +1209,8 @@ size_t zmesh_agent_dump_status_json(const struct zmesh_agent_ctx *ag,
 		     zmesh_agent_needs_search(ag) ? "true" : "false",
 		     (ag->proto_mode == ZMESH_PROTO_MODE_ZMESH_EXT) ? "zmesh_ext" : "waiting",
 		     ag->active_backend, emod,
+		     ops && ops->reload_pending && ops->reload_pending() ? "true" : "false",
+		     ag->ft_known ? "true" : "false",
 		     ag->pending_2pc_armed ? "true" : "false",
 		     (unsigned)ag->pending_tx_id,
 		     (unsigned long long)ag->rx_frames,

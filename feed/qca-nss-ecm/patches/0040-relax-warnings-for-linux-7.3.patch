@@ -1,6 +1,6 @@
 --- a/Makefile
 +++ b/Makefile
-@@ -656,6 +656,7 @@ ccflags-y += -I$(obj)/compat
+@@ -656,5 +656,6 @@ ccflags-y += -I$(obj)/compat
  
  # GCC 15+ has stricter checks for prototypes and declarations. Silence them
  ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations

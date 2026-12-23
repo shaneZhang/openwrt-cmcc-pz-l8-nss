@@ -1,0 +1,15 @@
+--- a/package/fxfall/zmesh/zmesh/src/common/zmesh_1905.c
++++ b/package/fxfall/zmesh/zmesh/src/common/zmesh_1905.c
+@@ -1633,7 +1633,11 @@
+ 		plen = strnlen(eff_pass, 64U);
+ 		/* Negotiate SAE against peer M1 AuthTypeFlags (E6-033: OEM R1 agents reject 0x0040/0x0060) */
+ 		peer_has_sae = (sess->peer_auth_flags == 0U) || ((sess->peer_auth_flags & 0x0040U) != 0U);
+-		if (plen == 0U || (eff_akm & ZMESH_AKM_OPEN) != 0U) {
++		if (eff_akm != ZMESH_AKM_OPEN &&
++		    (plen < 8U || (plen == 64U && (eff_akm != ZMESH_AKM_PSK2 ||
++		     strspn(eff_pass, "0123456789abcdefABCDEF") != plen))))
++			return ZMESH_ERR_INVAL;
++		if (eff_akm == ZMESH_AKM_OPEN) {
+ 			auth_type = 0x0001U;
+ 			encr_type = 0x0001U;
+ 		} else if ((eff_akm & ZMESH_AKM_PSK2_SAE) == ZMESH_AKM_PSK2_SAE) {

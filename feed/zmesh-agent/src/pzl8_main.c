@@ -174,22 +174,19 @@ static void receive_frames(void)
 			continue;
 		zmesh_err_t rc = zmesh_agent_handle_cmdu(&agent, src, g_rx_cmdu, n,
 							  g_tx_cmdu, sizeof(g_tx_cmdu), &out);
+		if (!bound && agent.binding_saved) {
+			/* A validated controller is durable even if wireless needs a retry. */
+			bound = true;
+			pair_until = 0;
+			fprintf(stderr, "zmesh-agent: controller saved, %s\n",
+				agent.configured ? "wireless configured" : "wireless sync pending");
+		}
 		if (rc != ZMESH_OK) {
 			fprintf(stderr, "zmesh-agent: rejected controller message (%d)\n", rc);
 			continue;
 		}
 		if (out)
 			zmesh_agent_net_send_cmdu(&netdev, agent.al_mac, src, g_tx_cmdu, out, false);
-		if (!bound && agent.configured && agent.wsc_completed) {
-			if (pzl8_controller(agent.controller_mac, true) == 1) {
-				bound = true;
-				pair_until = 0;
-				fprintf(stderr, "zmesh-agent: wired ZMesh enrollment complete\n");
-			} else {
-				agent.config_due = true;
-				fprintf(stderr, "zmesh-agent: could not save controller binding\n");
-			}
-		}
 	}
 }
 
@@ -197,6 +194,7 @@ static void init_agent(void)
 {
 	zmesh_agent_init(&agent, "br-lan", "/tmp/zmesh-agent");
 	zmesh_agent_register_backend(&agent, &pzl8_backend);
+	pzl8_resume_reload();
 }
 
 int main(int argc, char **argv)
@@ -227,7 +225,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "zmesh-agent: invalid /etc/config/zmesh-agent\n");
 		return 1;
 	}
-	bound = saved == 1;
+	bound = agent.binding_saved = saved == 1;
 	if (bound) {
 		agent.controller_pinned = true;
 		pzl8_restore_ft(&agent);
