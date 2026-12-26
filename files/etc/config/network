@@ -1,6 +1,6 @@
 # High-performance AP mode: all four Ethernet ports (LAN1-3 + WAN) and both
 # radios are bridged into br-lan. There is no WAN/DHCP/DNS/firewall role.
-# Management IP: 192.168.77.1/24 (static, gateway intentionally unset).
+# Management IP: 192.168.78.1/24 (static, gateway intentionally unset).
 #
 # The QCA8337 port 6 <-> IPQ5018 eth1 SGMII segment reports link up but does
 # not pass frames on this board: eth1 sees 0 good packets and climbing CRC
@@ -27,7 +27,7 @@ config interface 'lan'
 	option device 'br-lan'
 	option proto 'static'
 	option multipath 'off'
-	list ipaddr '192.168.77.1/24'
+	list ipaddr '192.168.78.1/24'
 
 config switch
 	option name 'switch1'

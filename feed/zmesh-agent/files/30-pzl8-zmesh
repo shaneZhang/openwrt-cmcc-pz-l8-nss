@@ -6,14 +6,6 @@ case "$SEEN" in
 	0|1|2)
 		/etc/init.d/zmesh-agent pair || logger -t zmesh-agent "Agent is not running"
 		;;
-	5|6|7|8|9)
-		# Only a factory-locked account can be provisioned. A long press
-		# never starts pairing, resets passwords or changes configured units.
-		grep -q '^root:!pzl8-setup:' /etc/shadow || exit 0
-		umask 077
-		now=$(cut -d. -f1 /proc/uptime) || exit 0
-		echo "$((now + 120))" > /var/run/pzl8-setup.until
-		;;
 	[1-9][0-9]*)
 		/etc/init.d/zmesh-agent forget || logger -t zmesh-agent "Cannot clear controller binding"
 		;;

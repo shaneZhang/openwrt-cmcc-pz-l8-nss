@@ -78,13 +78,21 @@ else
     echo "  (none)"
 fi
 
+# Keep the standard LuCI form and validate only newly chosen passwords.
+pw_view="$OW/feeds/luci/modules/luci-mod-system/htdocs/luci-static/resources/view/system/password.js"
+if ! grep -qF 'minlength(8)' "$pw_view"; then
+    sed -i "/o = s.option(widgets.Password, 'pw',/a\\		o.datatype = 'minlength(8)';" "$pw_view"
+    grep -qF 'minlength(8)' "$pw_view"
+fi
+
 # ---------------------------------------------------------------- 6. rootfs overlay
 say "Installing the rootfs overlay"
 mkdir -p "$OW/files"
 # Remove only known legacy overlays from a previous run of this setup script.
-for legacy in etc/config/prplmesh etc/init.d/prplmesh etc/rc.wps/30-pzl8-easymesh; do
+for legacy in etc/config/prplmesh etc/init.d/prplmesh etc/rc.wps/30-pzl8-easymesh www/index.html www/cgi-bin/pzl8-setup; do
     [ -f "$OW/files/$legacy" ] || continue
     case "$(git hash-object "$OW/files/$legacy")" in
+        8862fb08d529e924a78e158c8e451c18fec0d363|756f4f410ccc1c949107c3512dbd2f47dfa238c0|a1374698a1d2e97792fd33bd243d778cec1bee14|\
         2e87857f1edbd9eb3ad781993616639f918f238b|3729a53bfb47c940a3ed01f5345799fdd6ff2ef6|7dff22e7ede74caa177250a0f0845428bc741d70)
             rm -f "$OW/files/$legacy" ;;
         *) echo "WARNING: keeping modified legacy file $OW/files/$legacy" ;;
@@ -94,7 +102,6 @@ cp -a "$HERE/files/." "$OW/files/"
 find "$OW/files" -type f | sed "s|$OW/|  |"
 # init scripts, WPS/button hooks and uci-defaults must stay executable
 chmod +x "$OW"/files/etc/init.d/* "$OW"/files/etc/rc.wps/* "$OW"/files/etc/uci-defaults/* 2>/dev/null || true
-chmod +x "$OW/files/www/cgi-bin/pzl8-setup"
 # rpcd runs these as programs; a 644 plugin never registers its ubus object
 chmod +x "$OW"/files/usr/libexec/rpcd/* 2>/dev/null || true
 # Protect stored Wi-Fi keys and the root password hash.

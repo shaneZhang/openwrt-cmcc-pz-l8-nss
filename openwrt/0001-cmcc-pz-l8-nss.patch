@@ -1,5 +1,27 @@
+diff --git a/package/network/services/dropbear/files/dropbear.init b/package/network/services/dropbear/files/dropbear.init
+--- a/package/network/services/dropbear/files/dropbear.init
++++ b/package/network/services/dropbear/files/dropbear.init
+@@ -169,6 +169,7 @@
+ validate_section_dropbear()
+ {
+ 	uci_load_validate dropbear dropbear "$1" "$2" \
++		'AllowBlankPassword:bool:0' \
+ 		'PasswordAuth:bool:1' \
+ 		'enable:bool:1' \
+ 		'DirectInterface:string' \
+@@ -331,6 +332,10 @@
+ 		fi
+ 	fi
+ 	[ "${PasswordAuth}" -eq 0 ] && procd_append_param command -s
++	if [ "$AllowBlankPassword" = 1 ] && [ "$PasswordAuth" = 1 ] &&
++	   [ "$RootPasswordAuth" = 1 ] && grep -q '^root::' /etc/shadow; then
++		procd_append_param command -B
++	fi
+ 	[ "${GatewayPorts}" -eq 1 ] && procd_append_param command -a
+ 	[ "${LocalPortForward}" -eq 0 ] && procd_append_param command -j
+ 	[ "${RemotePortForward}" -eq 0 ] && procd_append_param command -k
 diff --git a/package/base-files/files/bin/config_generate b/package/base-files/files/bin/config_generate
-index 6dc0463..2aff7c7 100755
+index 6dc0463..e12098a 100755
 --- a/package/base-files/files/bin/config_generate
 +++ b/package/base-files/files/bin/config_generate
 @@ -180,7 +180,7 @@ generate_network() {
@@ -7,7 +29,7 @@ index 6dc0463..2aff7c7 100755
  			local ipad netm prefix
  			case "$1" in
 -				lan) ipad=${ipaddr:-"192.168.1.1"} ;;
-+				lan) ipad=${ipaddr:-"192.168.77.1"} ;;
++				lan) ipad=${ipaddr:-"192.168.78.1"} ;;
  				*) ipad=${ipaddr:-"192.168.$((addr_offset++)).1"} ;;
  			esac
  

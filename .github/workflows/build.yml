@@ -235,8 +235,8 @@ jobs:
             echo "| \`*-squashfs-factory.ubi\` | a forced \`sysupgrade -n -F\` from a vendor image, which writes it with \`ubiformat\` |"
             echo "| \`*-initramfs-uImage.itb\` | boots from RAM without touching flash, for recovery |"
             echo
-            echo "Management address is **192.168.77.1** (static AP mode; no WAN/DHCP/firewall)."
-            echo "On a fresh install, connect only a PC by Ethernet. Open https://192.168.77.1/cgi-bin/pzl8-setup and hold MESH for 5–9 seconds. Set a new root password within 120 seconds. SSH uses keys."
+            echo "Management address is **192.168.78.1** (static AP mode; no WAN/DHCP/firewall)."
+            echo "Initial LuCI and LAN SSH login after a clean install or reset: root with a blank password. Use an isolated wired connection and set a password of at least 8 characters at https://192.168.78.1/ before attaching the LAN."
             echo "Connect only to a trusted HX5 LAN. Discovery is automatic. Open pairing on the HX5 if required. Both APs start with a shared random Wi-Fi key after a factory reset."
             echo "For reliable FT recovery, apply the [HX5 patches](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/compat/hx5) on the controller."
             echo

@@ -3,20 +3,25 @@
 # The fingerprints also avoid shipping either legacy value in the new overlay.
 fingerprint() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 root_field=$(awk -F: '$1 == "root" { print $2; exit }' /etc/shadow)
-if [ -z "$root_field" ] || [ "$(fingerprint "$root_field")" = 'e377c78117d4a3e2d585eab83c7f3398f8deda720c4ba14af12766415da78349' ]; then
-	sed -i 's/^root:[^:]*:/root:!pzl8-setup:/' /etc/shadow || exit 1
+if [ "$root_field" = '!pzl8-setup' ] || [ "$(fingerprint "$root_field")" = 'e377c78117d4a3e2d585eab83c7f3398f8deda720c4ba14af12766415da78349' ]; then
+	sed -i 's/^root:[^:]*:/root::/' /etc/shadow || exit 1
 	chmod 600 /etc/shadow || exit 1
-	root_field='!pzl8-setup'
+	root_field=
 fi
-if [ "$root_field" = '!pzl8-setup' ]; then
-	# Upgrades retaining the old public password may retain old SSH settings too.
-	i=0
-	while uci -q get "dropbear.@dropbear[$i]" >/dev/null; do
-		uci set "dropbear.@dropbear[$i].PasswordAuth=off" || exit 1
-		uci set "dropbear.@dropbear[$i].RootPasswordAuth=off" || exit 1
-		i=$((i + 1))
-	done
-	uci commit dropbear || exit 1
+if [ -z "$root_field" ]; then
+	# Only migrate the uninitialized, keyless factory SSH profile.
+	if [ ! -s /etc/dropbear/authorized_keys ] &&
+	   [ "$(uci -q show dropbear.main | LC_ALL=C sort)" = "dropbear.main.PasswordAuth='off'
+dropbear.main.Port='22'
+dropbear.main.RootPasswordAuth='off'
+dropbear.main.enable='1'
+dropbear.main=dropbear" ]; then
+		uci set dropbear.main.PasswordAuth=on || exit 1
+		uci set dropbear.main.RootPasswordAuth=on || exit 1
+		uci set dropbear.main.AllowBlankPassword=1 || exit 1
+		uci set dropbear.main.Interface=lan || exit 1
+		uci commit dropbear || exit 1
+	fi
 	uci set uhttpd.main.redirect_https=1 || exit 1
 	uci commit uhttpd || exit 1
 fi
