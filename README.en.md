@@ -17,26 +17,19 @@ Changes in this firmware:
   and reach the CPU via the working `port 5 -> eth0` path; `port 6 <-> eth1`
   SGMII reports link up but carries only CRC errors, so it is not used. Both
   radios are bridged into `br-lan` with static management IP
-  **192.168.77.1/24** and no gateway. No
+  **192.168.78.1/24** and no gateway. No
   WAN, DHCP server, DNS, firewall, UPnP, WireGuard, PPP/PPPoE or SQM is built.
 - **HX5 wired Mesh agent**. The built-in `zmesh-agent` uses the wired `eth0` port of `br-lan` for
   backhaul. Once paired, both primary APs follow the HX5 network names,
   passwords, security modes and 802.11r policy.
 - **Hardware MESH button**. A short press requests discovery or sync. Disconnect the old controller and hold MESH for at least 10 seconds to forget it and resume discovery. Client WPS stays closed. Tap RESET for less than one second to reboot or hold it for at least five seconds to erase all settings.
-- **Status LED**. Green blinks during boot and stays on when the system is ready, regardless of Mesh enrollment. Red blinks during upgrades or failsafe mode. Upgrades migrate the old default `eth1` LED rule.
+- **Status LED**. Green flashes quickly during boot and once every two seconds while waiting. It stays green after an HX5 profile is applied and the wireless reload succeeds. After 150 seconds without a successful sync it blinks again. This indicates Mesh synchronization, independent of Internet access. Red blinks during upgrades and failsafe.
 - **Slim image**: LuCI (Chinese) + uhttpd + SSH + Wi-Fi + NSS + ZMesh and
   the status diagnostics stay; USB, ext4/loop, DHCP/DNS, firewall, UPnP,
   WireGuard and PPP are removed; LuCI and the apk package-manager app stay. The 256 MB NSS
   pbuf tuning and `vm.min_free_kbytes=8192` are kept.
-- **First login**. Root starts locked and both APs start automatically. Connect only
-  a PC by Ethernet, set it to `192.168.77.2/24` and open
-  [HTTPS setup](https://192.168.77.1/cgi-bin/pzl8-setup). Each device creates a
-  self-signed certificate. Hold MESH for **5–9 seconds**, release it and set a
-  unique root password within 120 seconds. Keep other hosts disconnected during
-  this window. Then use [LuCI](https://192.168.77.1/). SSH defaults to public keys.
-  Upgrades preserve custom passwords, lock the old shipped root password and
-  disable APs using the shipped key. Use the actual management IPv4 address if
-  it was changed. Setup cannot reset a configured account.
+- **First login**. Fresh installs and factory resets use `root` with a blank password for [LuCI](https://192.168.78.1/) and LAN SSH. Connect only a PC by Ethernet at `192.168.78.2/24`. Both APs start with a separate random key.
+  **Anyone who can reach management has full access until you set a password.** Set at least eight characters in System → Administration before joining the LAN. Upgrades preserve custom passwords and configured SSH policy. Uninitialized accounts from the previous setup page migrate to a blank password.
 - **AP identity/timezone**: default hostname `PZ-L8-AP` and timezone
   `Asia/Shanghai`.
   No gateway is set by default; to use online `apk` or NTP from the AP itself,
@@ -197,7 +190,7 @@ The separate `-116m.fit` converts matching A/B units by rewriting MIBIB.
 Power loss can brick the board. Back up first and read the
 [recovery guide](docs/RECOVERY.md). Stop if the layout is unknown.
 
-The management address is **192.168.77.1** (connect a client with a static 192.168.77.x address; this AP mode image has no DHCP server).
+The management address is **192.168.78.1** (connect a client with a static 192.168.78.x address; this AP mode image has no DHCP server).
 
 **Already running OpenWrt** — `sysupgrade -n <image>-squashfs-sysupgrade.bin`
 

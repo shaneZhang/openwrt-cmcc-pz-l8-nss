@@ -30,8 +30,8 @@ a wired HX5 ZMesh agent.
   link up but carries no valid frames (CRC errors, zero good bytes), so it is
   not used. There is no `wan` interface, DHCP server, DNS, firewall,
   UPnP, PPP/PPPoE, WireGuard or SQM.
-- Management: `192.168.77.1/24` static on `br-lan`, no gateway. Clients need a
-  static address in `192.168.77.0/24` because no DHCP server is shipped.
+- Management: `192.168.78.1/24` static on `br-lan`, no gateway. Clients need a
+  static address in `192.168.78.0/24` because no DHCP server is shipped.
 - Web/SSH: uhttpd + LuCI (Chinese, Bootstrap theme) with the LuCI package
   manager (`apk`) for changing Wi-Fi SSID/key and optionally installing packages;
   dropbear root password is preserved from the device (`15810499872`).
