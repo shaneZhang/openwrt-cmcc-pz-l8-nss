@@ -542,6 +542,15 @@ static zmesh_err_t flush_sta(const uint8_t mac[6], const char *old_ifname,
 	return ZMESH_OK;
 }
 
+void pzl8_status_led(bool ready)
+{
+	static int previous = -1;
+	char *cmd[] = { "/usr/libexec/pzl8-status-led", ready ? "online" : "waiting", NULL };
+
+	if (previous != (int)ready && run_exec_sync(cmd) == 0)
+		previous = ready;
+}
+
 static bool reload_pending(void)
 {
 	return reload_due != 0;

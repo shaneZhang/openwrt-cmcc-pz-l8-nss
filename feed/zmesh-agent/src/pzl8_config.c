@@ -140,13 +140,15 @@ static bool stage_ap(struct config *c, int i, const struct zmesh_intent_ir *in,
 		     const char *enc)
 {
 	struct uci_section *s = uci_lookup_section(c->ctx, c->pkg, sections[i]);
+	struct uci_section *radio = uci_lookup_section(c->ctx, c->pkg, i ? "radio1" : "radio0");
 	bool sae = (in->akm_mask & ZMESH_AKM_SAE) != 0;
 	bool secure = sae || (in->akm_mask & ZMESH_AKM_PSK2);
 	bool ft = secure && in->roam_11r;
 	unsigned mdid = in->mdid ? in->mdid : 0x5a4d;
 	char md[5], r0[64], r1[80];
 
-	if (!s || strcmp(s->type, "wifi-iface") || strcmp(get(c, s, "mode"), "ap") ||
+	if (!radio || strcmp(radio->type, "wifi-device") ||
+	    !s || strcmp(s->type, "wifi-iface") || strcmp(get(c, s, "mode"), "ap") ||
 	    !lan_only(c, s) || strcmp(get(c, s, "ifname"), pzl8_ifnames[i]) ||
 	    strcmp(get(c, s, "device"), i ? "radio1" : "radio0"))
 		return false;
@@ -159,7 +161,8 @@ static bool stage_ap(struct config *c, int i, const struct zmesh_intent_ir *in,
 		snprintf(r1, sizeof(r1), "00:00:00:00:00:00,00:00:00:00:00:00,%s", kh);
 		zmesh_wipe_secret(kh, sizeof(kh));
 	}
-	return put(c, s, "ssid", in->ssid, false) &&
+	return put(c, radio, "disabled", NULL, false) &&
+	       put(c, s, "ssid", in->ssid, false) &&
 	       put(c, s, "encryption", enc, false) &&
 	       put(c, s, "key", secure ? in->passphrase : NULL, false) &&
 	       put(c, s, "disabled", "0", false) &&

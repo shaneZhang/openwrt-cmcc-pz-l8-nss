@@ -64,6 +64,8 @@ static void check_ap(int band, const char *name, const char *key, const char *en
 	struct uci_package *pkg = NULL;
 	assert(c && uci_load(c, PZL8_CONFIG_DIR "/wireless", &pkg) == UCI_OK);
 	struct uci_section *s = uci_lookup_section(c, pkg, band ? "default_radio1" : "default_radio0");
+	struct uci_section *radio = uci_lookup_section(c, pkg, band ? "radio1" : "radio0");
+	assert(radio && !uci_lookup_option(c, radio, "disabled"));
 	assert(s);
 #define GET(k) uci_lookup_option_string(c, s, k)
 	assert(!strcmp(GET("ssid"), name));
@@ -356,6 +358,7 @@ int main(void)
 	assert(!strcmp(agent.radios[0].ssid, "家 Home"));
 	assert(agent.radios[1].bw_mhz == 160 && agent.radios[1].bssid[5] == 2);
 	assert(agent.sta_count == 1 && agent.stas[0].rssi_dbm == -65 && agent.stas[0].band == 1);
+	assert(!mesh_ready(zmesh_mono_ms()));
 	test_enrollment_failure();
 	test_restart();
 	assert(pzl8_controller(mac, false) == 1 && !memcmp(mac, ctrl, 6));
@@ -378,6 +381,12 @@ int main(void)
 	assert(zmesh_agent_dump_status_json(&agent, status_json, sizeof(status_json)) > 0);
 	assert(strstr(status_json, "\"proto_mode\":\"zmesh_ext\""));
 	assert(!strstr(status_json, "Pass-B-456") && !strstr(status_json, "Pass-A-123"));
+	assert(mesh_ready(agent.last_profile_ms));
+	assert(!mesh_ready(agent.last_profile_ms + ZMESH_AGENT_REFRESH_MS + 30000ULL));
+	agent.controller_pin_stale = true;
+	assert(!mesh_ready(agent.last_profile_ms));
+	agent.controller_pin_stale = false;
+	puts("PASS LED requires a current controller profile and successful reload");
 	puts("PASS password-only sync and no flash rewrite on repeated sync");
 	renew("renamed");
 	for (int b = 0; b < 2; b++)

@@ -197,6 +197,13 @@ static void init_agent(void)
 	pzl8_resume_reload();
 }
 
+static bool mesh_ready(uint64_t now)
+{
+	return netdev.l2_active && bound && agent.configured && agent.wsc_completed &&
+	       !agent.controller_pin_stale && !pzl8_backend.reload_pending() &&
+	       now - agent.last_profile_ms < ZMESH_AGENT_REFRESH_MS + 30000ULL;
+}
+
 int main(int argc, char **argv)
 {
 	uint64_t next_discovery = 0, next_search = 0, next_stats = 0, next_status = 0;
@@ -279,6 +286,7 @@ int main(int argc, char **argv)
 			}
 		}
 		if (now >= next_status) {
+			pzl8_status_led(mesh_ready(now));
 			zmesh_agent_write_status_file(&agent, status_json, sizeof(status_json));
 			next_status = now + 5000;
 		}
@@ -292,6 +300,7 @@ int main(int argc, char **argv)
 		}
 	}
 	zmesh_agent_net_close(&netdev);
+	pzl8_status_led(false);
 	unlink("/tmp/zmesh-agent/status.json");
 	return 0;
 }

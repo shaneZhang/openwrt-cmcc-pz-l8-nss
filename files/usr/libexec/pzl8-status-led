@@ -1,0 +1,14 @@
+#!/bin/sh
+# Only drive the factory indicator. Respect LuCI overrides and recovery mode.
+[ "$(uci -q get system.@system[-1].leds_off)" != 1 ] || exit 0
+[ "$(uci -q get system.led_wan.name)" = ZMesh ] &&
+[ "$(uci -q get system.led_wan.sysfs)" = green:wan ] &&
+[ "$(uci -q get system.led_wan.trigger)" = timer ] &&
+[ "$(uci -q get system.led_wan.delayon)" = 200 ] &&
+[ "$(uci -q get system.led_wan.delayoff)" = 1800 ] || exit 0
+grep -q '\[timer\]' /sys/class/leds/red:lan/trigger 2>/dev/null && exit 0
+. /lib/functions/leds.sh
+case "$1" in
+	online) led_on green:wan ;;
+	waiting) led_timer green:wan 200 1800 ;;
+esac

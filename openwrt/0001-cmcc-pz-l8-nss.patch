@@ -743,7 +743,7 @@ index a2abf9f..384d7e3 100644
 \ No newline at end of file
 +};
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
-index 6202221..a269bd3 100644
+index 6202221..ad74565 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
 @@ -13,7 +13,10 @@ avm,fritzbox-4050)
@@ -752,8 +752,8 @@ index 6202221..a269bd3 100644
  	;;
 -cmcc,pz-l8|\
 +cmcc,pz-l8)
-+	# All external ports are bridged. Keep the running LED independent of carrier.
-+	ucidef_set_led_default "wan" "AP" "green:wan" "1"
++	# Blink until the wired agent has applied a controller profile.
++	ucidef_set_led_timer "wan" "ZMesh" "green:wan" 200 1800
 +	;;
  cmcc,rax3000q|\
  elecom,wrc-x3000gs2|\

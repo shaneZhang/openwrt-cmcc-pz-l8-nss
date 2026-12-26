@@ -10,7 +10,8 @@ if [ -n "${HX5_DIR:-}" ]; then HX5_DIR=$(cd "$HX5_DIR" && pwd); fi
 if [ -n "${UCI_SRC:-}" ]; then UCI_SRC=$(cd "$UCI_SRC" && pwd); fi
 cd "$tmp"
 mkdir bin config uci
-cp "$repo/files/etc/config/wireless" config/
+# Simulate a retained LuCI configuration with both physical radios disabled.
+sed "/^config wifi-device/a\\	option disabled '1'" "$repo/files/etc/config/wireless" >config/wireless
 cp "$pkg/files/zmesh-agent.config" config/zmesh-agent
 cat >>config/wireless <<'CFG'
 

@@ -137,11 +137,8 @@ static zmesh_err_t open_linux_l2_socket(struct zmesh_agent_net *net)
 
 	/* A bridged WLAN frame forwarded out eth0 is not wired ingress. */
 	int ignore_outgoing = 1;
-	if (setsockopt(fd, SOL_PACKET, PACKET_IGNORE_OUTGOING,
-		       &ignore_outgoing, sizeof(ignore_outgoing)) < 0) {
-		close(fd);
-		return ZMESH_ERR_IO;
-	}
+	(void)setsockopt(fd, SOL_PACKET, PACKET_IGNORE_OUTGOING,
+			 &ignore_outgoing, sizeof(ignore_outgoing));
 	attach_1905_bpf(fd);
 
 	memset(&sll, 0, sizeof(sll));
@@ -396,7 +393,17 @@ ssize_t zmesh_agent_net_recv_l2(struct zmesh_agent_net *net,
 
 	if (!net || !net->l2_active || net->l2_fd < 0 || !cmdu_out)
 		return -1;
+#ifdef __linux__
+	/* Enforce ingress direction even without PACKET_IGNORE_OUTGOING support. */
+	struct sockaddr_ll from = {0};
+	socklen_t from_len = sizeof(from);
+	n = recvfrom(net->l2_fd, net->rx_raw, sizeof(net->rx_raw), 0,
+		     (struct sockaddr *)&from, &from_len);
+	if (n >= 0 && from.sll_family == AF_PACKET && from.sll_pkttype == PACKET_OUTGOING)
+		return 0;
+#else
 	n = recv(net->l2_fd, net->rx_raw, sizeof(net->rx_raw), 0);
+#endif
 	if (n < 14 + (ssize_t)ZMESH_1905_HDR_LEN)
 		return -1;
 

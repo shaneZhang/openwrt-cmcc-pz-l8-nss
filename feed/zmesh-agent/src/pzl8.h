@@ -20,5 +20,6 @@ zmesh_err_t pzl8_configure(const struct zmesh_intent_ir *profiles, size_t count,
 #endif
 bool pzl8_schedule_reload(void);
 void pzl8_resume_reload(void);
+void pzl8_status_led(bool ready);
 void pzl8_maintenance(struct zmesh_agent_ctx *ag, uint64_t now);
 #endif
