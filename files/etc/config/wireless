@@ -1,4 +1,4 @@
-# Default wireless configuration for the PZ-L8 AP / ZMesh firmware.
+# Factory template. Both APs start after 97-pzl8-wifi-ssid installs a random PSK.
 # Before enrollment, 97-pzl8-wifi-ssid appends the MAC suffix to both
 # factory SSIDs. After enrollment HX5 manages both LAN AP profiles.
 # Keep these section names and wlan0/wlan1 for the PZ-L8 agent.

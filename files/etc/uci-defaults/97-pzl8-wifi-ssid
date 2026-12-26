@@ -26,6 +26,18 @@ sfx=$(echo "$mac" | tr '[:lower:]' '[:upper:]' | awk -F: '{print $5 $6}')
 [ -n "$sfx" ] || exit 1
 
 changed=0
+# Only provision the untouched factory template, never a retained user profile.
+if cmp -s /rom/etc/config/wireless /etc/config/wireless; then
+	umask 077
+	key=$(hexdump -n 12 -v -e '1/1 "%02x"' /dev/urandom) || exit 1
+	[ "${#key}" -eq 24 ] || exit 1
+	for ap in default_radio0 default_radio1; do
+		printf "set wireless.%s.key='%s'\n" "$ap" "$key" | uci batch || exit 1
+		uci set "wireless.$ap.disabled=0" || exit 1
+	done
+	unset key
+	changed=1
+fi
 for r in 0 1; do
 	cur=$(uci -q get wireless.default_radio${r}.ssid) || continue
 	case "$r:$cur" in
@@ -41,6 +53,8 @@ for r in 0 1; do
 	esac
 done
 
-[ "$changed" = 1 ] && uci commit wireless
+if [ "$changed" = 1 ]; then
+	uci commit wireless || exit 1
+fi
 
 exit 0

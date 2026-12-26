@@ -12,6 +12,12 @@ reply() {
 	exit 0
 }
 
+# The management landing page also serves configured devices and LuCI aliases.
+if [ "$REQUEST_METHOD" = GET ] && [ "$QUERY_STRING" = entry=1 ] &&
+   ! grep -q '^root:!pzl8-setup:' /etc/shadow; then
+	printf 'Status: 302 Found\r\nLocation: /cgi-bin/luci/\r\nCache-Control: no-store\r\n\r\n'
+	exit 0
+fi
 [ "$HTTPS" = on ] && [ "$SERVER_PORT" = 443 ] && [ "$HTTP_HOST" = "$SERVER_ADDR" ] ||
 	reply '403 Forbidden' 'Use HTTPS and the local IPv4 management address.'
 grep -q '^root:!pzl8-setup:' /etc/shadow || reply '403 Forbidden' 'Already configured.'
@@ -22,9 +28,9 @@ if [ "$REQUEST_METHOD" = GET ]; then
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PZ-L8 首次设置</title>
 <h1>PZ-L8 首次设置</h1>
-<p>只保留电脑与本机的直连网线。按住 MESH 键 5 至 9 秒后松开，在 120 秒内设置 root 密码。</p>
+<p>本机没有默认管理密码。只保留电脑直连网线，按住 MESH/WPS 键约 6 秒后松开，在 120 秒内设置 root 密码。请勿按 RESET。</p>
 <p>Use a direct Ethernet cable only. Hold MESH for 5–9 seconds, release, then set the root password within 120 seconds.</p>
-<form><label>管理员密码 / Password (12–64 ASCII)<br><input type="password" autocomplete="new-password" required minlength="12" maxlength="64"></label><br>
+<form><label>管理员密码（12–64 位英文、数字或符号，不含空格） / Password<br><input type="password" autocomplete="new-password" required minlength="12" maxlength="64"></label><br>
 <label>再次输入 / Confirm<br><input type="password" autocomplete="new-password" required></label><br>
 <button>保存 / Save</button></form><p role="status"></p>
 <script>

@@ -23,11 +23,12 @@ Changes in this firmware:
   backhaul. Once paired, both primary APs follow the HX5 network names,
   passwords, security modes and 802.11r policy.
 - **Hardware MESH button**. A short press requests discovery or sync. Disconnect the old controller and hold MESH for at least 10 seconds to forget it and resume discovery. Client WPS stays closed. Tap RESET for less than one second to reboot or hold it for at least five seconds to erase all settings.
+- **Status LED**. Green blinks during boot and stays on when the system is ready, regardless of Mesh enrollment. Red blinks during upgrades or failsafe mode. Upgrades migrate the old default `eth1` LED rule.
 - **Slim image**: LuCI (Chinese) + uhttpd + SSH + Wi-Fi + NSS + ZMesh and
   the status diagnostics stay; USB, ext4/loop, DHCP/DNS, firewall, UPnP,
   WireGuard and PPP are removed; LuCI and the apk package-manager app stay. The 256 MB NSS
   pbuf tuning and `vm.min_free_kbytes=8192` are kept.
-- **First login**. Root starts locked and both APs start disabled. Connect only
+- **First login**. Root starts locked and both APs start automatically. Connect only
   a PC by Ethernet, set it to `192.168.77.2/24` and open
   [HTTPS setup](https://192.168.77.1/cgi-bin/pzl8-setup). Each device creates a
   self-signed certificate. Hold MESH for **5–9 seconds**, release it and set a
@@ -285,7 +286,7 @@ For `hetero_proto:easymesh`, check the AL MAC and protocol on the HX5. Remove on
 
 ## Wi-Fi defaults before enrollment
 
-Pairing enables the primary APs. For standalone use set wireless keys before enabling them.
+Fresh installs and factory resets enable both APs with a new shared random 24-character Wi-Fi password. View or change it over Ethernet in LuCI under Network → Wireless → Edit → Wireless Security. HX5 enrollment replaces it.
 
 | | SSID | channel | width |
 |---|---|---|---|
@@ -298,7 +299,7 @@ Default encryption is `psk2+ccmp`. The first boot script
 ### Settings for a standalone AP
 
 In LuCI under Network → Wireless, choose an 8–63 byte passphrase distinct
-from the administrator password, enable each primary AP and save.
+from the administrator password, then save and apply.
 
 **The country code, which ships as `CN`.** Not a cosmetic preference: under the
 default world domain (`country 00`), `iw reg get` splits 5 GHz into

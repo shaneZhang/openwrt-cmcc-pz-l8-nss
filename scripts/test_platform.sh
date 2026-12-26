@@ -53,6 +53,8 @@ done
 export HTTPS=on SERVER_PORT=443 HTTP_HOST=192.168.77.1 SERVER_ADDR=192.168.77.1
 export HTTP_ORIGIN=https://192.168.77.1 REQUEST_METHOD=POST CONTENT_TYPE=text/plain CONTENT_LENGTH=21
 submit() { printf 'sample-test-password\n' | busybox ash setup | grep -q "^Status: $1 "; }
+landing() { REQUEST_METHOD=GET QUERY_STRING=entry=1 busybox ash setup; }
+landing | grep 'PZ-L8 首次设置' >/dev/null
 submit 403
 ACTION=released SEEN=6 busybox ash button
 [ "$(cat run/pzl8-setup.until)" = 220 ]
@@ -62,6 +64,7 @@ echo '221.1 0' > uptime
 submit 403
 ACTION=released SEEN=5 busybox ash button
 submit 200
+landing | grep '^Location: /cgi-bin/luci/' >/dev/null
 ACTION=released SEEN=9 busybox ash button
 submit 403
 [ ! -e run/pzl8-setup.until ]

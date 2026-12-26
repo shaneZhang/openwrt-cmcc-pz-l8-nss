@@ -18,6 +18,23 @@ if [ -z "$timezone" ] || [ "$timezone" = "GMT0" ] || [ "$timezone" = "UTC" ]; th
 	changed=1
 fi
 
-[ "$changed" = 1 ] && uci commit system
+# Only migrate the old factory rule. Leave custom triggers and brightness alone.
+if [ "$(uci -q show system.led_wan | LC_ALL=C sort)" = "system.led_wan.dev='eth1'
+system.led_wan.mode='tx rx link_1000'
+system.led_wan.name='WAN'
+system.led_wan.sysfs='green:wan'
+system.led_wan.trigger='netdev'
+system.led_wan=led" ]; then
+	uci delete system.led_wan.dev || exit 1
+	uci delete system.led_wan.mode || exit 1
+	uci set system.led_wan.name=AP || exit 1
+	uci set system.led_wan.trigger=none || exit 1
+	uci set system.led_wan.default=1 || exit 1
+	changed=1
+fi
+
+if [ "$changed" = 1 ]; then
+	uci commit system || exit 1
+fi
 
 exit 0
