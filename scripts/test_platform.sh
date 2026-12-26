@@ -45,10 +45,11 @@ chmod +x "$tmp"/bin/* "$tmp/etc/init.d/zmesh-agent"
 export PATH="$tmp/bin:$PATH"
 cd "$tmp"
 echo '100.0 0' > uptime
-for event in pressed:0 released:0 released:2 released:3 released:10 timeout:5 released:bad; do
+for event in pressed:0 released:0 released:2 released:3 released:10 released:15 timeout:5 released:bad released:100bad; do
     ACTION=${event%:*} SEEN=${event#*:} busybox ash button
 done
 [ "$(grep -c '^pair$' events)" -eq 2 ] && [ ! -f run/pzl8-setup.until ] || exit 1
+[ "$(grep -c '^forget$' events)" -eq 2 ]
 export HTTPS=on SERVER_PORT=443 HTTP_HOST=192.168.77.1 SERVER_ADDR=192.168.77.1
 export HTTP_ORIGIN=https://192.168.77.1 REQUEST_METHOD=POST CONTENT_TYPE=text/plain CONTENT_LENGTH=21
 submit() { printf 'sample-test-password\n' | busybox ash setup | grep -q "^Status: $1 "; }
@@ -65,7 +66,7 @@ ACTION=released SEEN=9 busybox ash button
 submit 403
 [ ! -e run/pzl8-setup.until ]
 [ "$(grep -c '^pair$' events)" -eq 2 ]
-echo 'PASS short press, one-time physical setup, TLS, same origin, timeout and locked reentry'
+echo 'PASS short press, controller reset, one-time physical setup, TLS, same origin, timeout and locked reentry'
 
 # Exercise legacy migration using artificial values, never a deployed secret.
 fingerprint=$(printf 'test-legacy' | sha256sum | cut -d' ' -f1)

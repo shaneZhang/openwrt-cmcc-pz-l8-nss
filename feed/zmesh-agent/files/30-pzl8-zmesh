@@ -2,6 +2,7 @@
 # Consume all events so neither timeout nor release can fall through to WPS.
 [ "$ACTION" = released ] || exit 0
 case "$SEEN" in
+	''|*[!0-9]*) exit 0 ;;
 	0|1|2)
 		/etc/init.d/zmesh-agent pair || logger -t zmesh-agent "Agent is not running"
 		;;
@@ -12,6 +13,9 @@ case "$SEEN" in
 		umask 077
 		now=$(cut -d. -f1 /proc/uptime) || exit 0
 		echo "$((now + 120))" > /var/run/pzl8-setup.until
+		;;
+	[1-9][0-9]*)
+		/etc/init.d/zmesh-agent forget || logger -t zmesh-agent "Cannot clear controller binding"
 		;;
 esac
 exit 0

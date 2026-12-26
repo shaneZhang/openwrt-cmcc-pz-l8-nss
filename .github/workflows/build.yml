@@ -237,7 +237,7 @@ jobs:
             echo
             echo "Management address is **192.168.77.1** (static AP mode; no WAN/DHCP/firewall)."
             echo "On a fresh install, connect only a PC by Ethernet. Open https://192.168.77.1/cgi-bin/pzl8-setup and hold MESH for 5–9 seconds. Set a new root password within 120 seconds. SSH uses keys."
-            echo "Then connect the HX5, open pairing and briefly press MESH on the PZ-L8. Both radios start disabled."
+            echo "Connect only to a trusted HX5 LAN. Discovery is automatic. Open pairing on the HX5 if required. Both radios start disabled."
             echo "For reliable FT recovery, apply the [HX5 patches](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/compat/hx5) on the controller."
             echo
             echo "The U-Boot page does **not** take a \`.ubi\`: it runs"

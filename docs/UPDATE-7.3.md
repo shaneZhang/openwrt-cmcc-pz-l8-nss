@@ -42,7 +42,7 @@ a wired HX5 ZMesh agent.
   The default WPA2-CCMP SSIDs are `PZ-L8-<last4 MAC>` and `PZ-L8-<last4 MAC>-5G`.
   802.11k/v are on. The HX5 supplies the 802.11r policy and mobility domain.
 - The built-in [zmesh-agent](../feed/zmesh-agent/README.md) replaces prplMesh.
-  Use the HX5 Mesh pairing window and the PZ-L8 MESH button once. After that
+  The AP discovers the HX5 automatically. Once the HX5 admits it,
   the primary profiles on `wlan0` and `wlan1` follow the HX5 Mesh settings.
   GPIO34 runs `/etc/rc.wps/30-pzl8-zmesh` without starting WPS PBC.
 - Memory/size: USB, ext4, loop and routing services are omitted; LuCI and the

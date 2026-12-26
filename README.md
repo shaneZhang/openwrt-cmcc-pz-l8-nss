@@ -18,11 +18,11 @@ CMCC PZ-L8（IPQ5018 + QCA8337 + QCN6122）保留高通 QSDK 14 NSS 闭源硬件
   `eth0` 一起桥接进 `br-lan`（LAN1-3 + WAN 都是接入端口），
   静态管理地址 **192.168.77.1/24**，不设置网关；不构建/不启动 WAN、DHCP
   服务、DNS、防火墙、UPnP、WireGuard、PPP/PPPoE、SQM 等路由功能。
-- **HX5 有线 Mesh 子节点**。内置 `zmesh-agent`，通过 `br-lan` 和 HX5 主控通信。
+- **HX5 有线 Mesh 子节点**。内置 `zmesh-agent`，通过 `br-lan` 的有线端口 `eth0` 自动寻找 HX5 主控。
   配对一次后，`wlan0` 和 `wlan1` 自动跟随主控的 Wi-Fi 名称、密码和加密方式。
   支持双频合一和分频，802.11r 跟随主控策略。
-- **硬件 MESH 键**。短按开启 120 秒配对窗口。已绑定时短按可立即重新同步。
-  不开启客户端 WPS。Reset 键仍按 OpenWrt 默认方式工作。
+- **硬件 MESH 键**。短按立即发现或重新同步，不开启客户端 WPS。更换主控时，先拔掉旧主控网线，按住 MESH 至少 10 秒再松开，清除绑定并重新发现，保留当前无线配置。
+  RESET 轻点（不足 1 秒）重启，按住至少 5 秒后松开恢复出厂并清除全部配置。
 - **精简**：默认镜像保留 HTTPS/HTTP 管理（uhttpd + LuCI 中文）、SSH、2.4G/5G
   Wi-Fi、NSS、ZMesh 子节点与诊断页；去掉 USB、ext4/loop、DHCP/DNS、防火墙、
   UPnP、WireGuard、PPP 等路由功能，保留 LuCI 包管理器应用（apk）便于按需装包。内存配置沿用 256 MB 板子的
@@ -233,12 +233,12 @@ bootloader 写的 UBI（`-74 EUCLEAN`）。8 是补丁作者在自己 V2 板子�
 [配套补丁](compat/hx5/README.md) 并更新主控。仅更新 PZ-L8 无法改变老主控的发送缓存。
 
 1. 将 PZ-L8 用网线接到 HX5 的 LAN，确保两端在同一可信二层网络，交换机允许 IEEE 1905.1 帧通过。
-2. 首次使用本固件时，在 HX5 的 Mesh 组网页面开启配对（或运行 `zmesh-ctl pair start`），120 秒内短按 PZ-L8 的 MESH 键（或运行 `/etc/init.d/zmesh-agent pair`）。从旧 prplMesh 固件迁移也需要这一步。
+2. 未绑定的 PZ-L8 每约 8 秒自动搜索，无需按键。只接入可信有线网络，首个提供有效配置的兼容主控会被保存。若 HX5 限制新节点加入，在其 Mesh 页面开启配对（或运行 `zmesh-ctl pair start`）。断电重启后自动重连已保存的主控。
 3. 以后只在 **HX5 → 网络 → Mesh 组网 → 无线与组网** 修改主 Wi-Fi 并保存。双频合一时两频共用一套设置，分频时可单独设置 5 GHz。AP 离线时保留原设置，重连后自动补同步。密码更改后，客户端需使用新密码重连。
 
 HX5 的普通「网络 → 无线」页面只改本机无线配置，不会更新 ZMesh 下发的配置。PZ-L8 每两分钟主动核对一次，直接在 AP 改的主 Wi-Fi 会被覆盖。网络桥接、管理地址、信道、带宽和额外 SSID 不随主控修改。
 
-在 PZ-L8 上查看 `cat /tmp/zmesh-agent/status.json`，正常同步后应看到 `"proto_mode":"zmesh_ext"` 和 `"configured":true`。运行 `zmesh-agent --probe` 查看当前无线接口和信道。更换主控时先在 PZ-L8 执行 `/etc/init.d/zmesh-agent forget`，再重新配对。绑定地址只能过滤其他主控，不能代替受信任的 LAN。
+在 PZ-L8 上查看 `cat /tmp/zmesh-agent/status.json`，正常同步后应看到 `"proto_mode":"zmesh_ext"` 和 `"configured":true`。运行 `zmesh-agent --probe` 查看当前无线接口和信道。更换主控时先断开旧主控，再在 PZ-L8 执行 `/etc/init.d/zmesh-agent forget`，再重新配对。绑定地址只能过滤其他主控，不能代替受信任的 LAN。
 
 若 HX5 仍提示 `hetero_proto:easymesh`，请核对节点的 AL MAC 和协议。确认废弃的旧节点记录后再在主控中移除。其他仍绑定的 EasyMesh 节点也会触发警告，包括暂时离线的节点。建议将 802.11r 设为自动。
 

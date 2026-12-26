@@ -5,7 +5,7 @@ The IEEE 1905.1, WSC and ZMesh-Ext sources come from
 `package/fxfall/zmesh-agent/zmesh-agent` version 1.2.0-9, GPL-2.0-only.
 The package includes the sources so builds need no sibling checkout.
 
-The service runs on `br-lan` and pairs with an HX5 advertising ZMesh-Ext.
+The service automatically discovers HX5 controllers advertising ZMesh-Ext on the wired bridge port `eth0`. Disconnect the old controller and hold MESH for at least 10 seconds to clear the binding and restart discovery.
 The first successful WSC exchange stores the controller AL MAC in
 `/etc/config/zmesh-agent`. Pair only on a trusted LAN. A MAC binding filters
 other controllers but does not authenticate Ethernet senders. There is no

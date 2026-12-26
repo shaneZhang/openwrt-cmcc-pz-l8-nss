@@ -147,12 +147,9 @@ static void start_search(const char *profile)
 		assert(zmesh_1905_build_autocfg_resp(frame, sizeof(frame), &len, 11,
 						     ZMESH_1905_BAND_5G, &caps) == ZMESH_OK);
 	}
-	if (!bound && !pair_until) {
-		deliver();
-		assert(!agent.controller_pinned);
-		pair_until = zmesh_mono_ms() + 120000;
-	}
 	deliver();
+	if (!bound)
+		assert(candidate_until > zmesh_mono_ms());
 	assert(agent.controller_pinned && agent.wsc.active);
 }
 
@@ -228,7 +225,7 @@ static void test_restart(void)
 	memcpy(agent.al_mac, node, 6);
 	assert(pzl8_controller(agent.controller_mac, false) == 1);
 	bound = agent.binding_saved = agent.controller_pinned = true;
-	pair_until = 0;
+	candidate_until = 0;
 	pzl8_restore_ft(&agent);
 	assert(pzl8_backend.reload_pending());
 	assert(!system("touch fail-wifi"));
@@ -425,7 +422,7 @@ int main(void)
 	}
 	init_agent();
 	memcpy(agent.al_mac, node, 6);
-	assert(!pair_until && pzl8_controller(agent.controller_mac, false) == 1);
+	assert(!candidate_until && pzl8_controller(agent.controller_mac, false) == 1);
 	agent.binding_saved = agent.controller_pinned = true;
 	pzl8_restore_ft(&agent);
 	search("changed");

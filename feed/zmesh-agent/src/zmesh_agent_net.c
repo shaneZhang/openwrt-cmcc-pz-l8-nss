@@ -135,6 +135,13 @@ static zmesh_err_t open_linux_l2_socket(struct zmesh_agent_net *net)
 	}
 	memcpy(net->local_mac, ifr.ifr_hwaddr.sa_data, 6U);
 
+	/* A bridged WLAN frame forwarded out eth0 is not wired ingress. */
+	int ignore_outgoing = 1;
+	if (setsockopt(fd, SOL_PACKET, PACKET_IGNORE_OUTGOING,
+		       &ignore_outgoing, sizeof(ignore_outgoing)) < 0) {
+		close(fd);
+		return ZMESH_ERR_IO;
+	}
 	attach_1905_bpf(fd);
 
 	memset(&sll, 0, sizeof(sll));

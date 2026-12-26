@@ -19,12 +19,10 @@ Changes in this firmware:
   radios are bridged into `br-lan` with static management IP
   **192.168.77.1/24** and no gateway. No
   WAN, DHCP server, DNS, firewall, UPnP, WireGuard, PPP/PPPoE or SQM is built.
-- **HX5 wired Mesh agent**. The built-in `zmesh-agent` uses `br-lan` for
+- **HX5 wired Mesh agent**. The built-in `zmesh-agent` uses the wired `eth0` port of `br-lan` for
   backhaul. Once paired, both primary APs follow the HX5 network names,
   passwords, security modes and 802.11r policy.
-- **Hardware MESH button**. A short press opens a 120-second pairing window
-  or requests a fresh sync when paired. Client WPS stays closed. The reset
-  button retains the OpenWrt defaults.
+- **Hardware MESH button**. A short press requests discovery or sync. Disconnect the old controller and hold MESH for at least 10 seconds to forget it and resume discovery. Client WPS stays closed. Tap RESET for less than one second to reboot or hold it for at least five seconds to erase all settings.
 - **Slim image**: LuCI (Chinese) + uhttpd + SSH + Wi-Fi + NSS + ZMesh and
   the status diagnostics stay; USB, ext4/loop, DHCP/DNS, firewall, UPnP,
   WireGuard and PPP are removed; LuCI and the apk package-manager app stay. The 256 MB NSS
@@ -276,7 +274,7 @@ on the controller for retransmission of lost FT policy and validation of WSC key
 Updating only the agent cannot invalidate the old controller's send cache.
 
 1. Connect the PZ-L8 to an HX5 LAN port on a trusted Layer 2 network that passes IEEE 1905.1 traffic.
-2. Open pairing in the HX5 Mesh UI or run `zmesh-ctl pair start`. Within 120 seconds press MESH on the PZ-L8 or run `/etc/init.d/zmesh-agent pair`. This is also required once when migrating from prplMesh.
+2. The AP searches automatically every eight seconds until enrolled. If the HX5 restricts admission, open pairing in the HX5 Mesh UI or run `zmesh-ctl pair start`. The AP reconnects to the saved controller after reboot.
 3. Save the primary Wi-Fi settings on the HX5 under **Network → Mesh Network → Wireless & Mesh**. The PZ-L8 follows unified and separate 2.4/5 GHz profiles. Clients need the new credentials after a password change.
 
 The standard HX5 Network → Wireless page only changes local settings. The agent checks the Mesh profile every two minutes to recover missed updates and on restart. Local edits to the two managed APs can be overwritten. The bridge, management address, channels, widths and extra SSIDs stay local.

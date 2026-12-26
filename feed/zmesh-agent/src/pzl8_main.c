@@ -124,10 +124,9 @@ static void sync_and_notify_sta_assoc(struct zmesh_agent_ctx *ag,
 }
 
 /* A saved binding survives loss of carrier, agent restarts and sysupgrade.
- * Initial pairing requires the local button and HX5's WSC enrollment window.
  * Ignore other controllers even if the upstream liveness timer expires. */
 static bool bound;
-static uint64_t pair_until;
+static uint64_t candidate_until;
 
 static bool accept_peer(const uint8_t src[6], const uint8_t *cmdu, size_t len)
 {
@@ -141,8 +140,7 @@ static bool accept_peer(const uint8_t src[6], const uint8_t *cmdu, size_t len)
 		return false;
 	if (bound)
 		return !memcmp(src, agent.controller_mac, 6);
-	if (zmesh_mono_ms() >= pair_until ||
-	    zmesh_cmdu_parse(cmdu, len, &hdr, tlvs) != ZMESH_OK)
+	if (zmesh_cmdu_parse(cmdu, len, &hdr, tlvs) != ZMESH_OK)
 		return false;
 	if (agent.controller_pinned) {
 		if (memcmp(src, agent.controller_mac, 6))
@@ -174,10 +172,12 @@ static void receive_frames(void)
 			continue;
 		zmesh_err_t rc = zmesh_agent_handle_cmdu(&agent, src, g_rx_cmdu, n,
 							  g_tx_cmdu, sizeof(g_tx_cmdu), &out);
+		if (!bound && agent.controller_pinned && !candidate_until)
+			candidate_until = zmesh_mono_ms() + 120000;
 		if (!bound && agent.binding_saved) {
 			/* A validated controller is durable even if wireless needs a retry. */
 			bound = true;
-			pair_until = 0;
+			candidate_until = 0;
 			fprintf(stderr, "zmesh-agent: controller saved, %s\n",
 				agent.configured ? "wireless configured" : "wireless sync pending");
 		}
@@ -234,30 +234,26 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 	signal(SIGUSR1, on_signal);
 	signal(SIGPIPE, SIG_IGN);
-	zmesh_agent_net_init(&netdev, "br-lan", 0, NULL);
+	/* All four external ports share eth0. Never enroll via a WLAN station. */
+	zmesh_agent_net_init(&netdev, "eth0", 0, NULL);
 	zmesh_agent_net_open(&netdev, &agent);
-	fprintf(stderr, "zmesh-agent: br-lan, %s\n", bound ? "reconnecting" : "press MESH to pair");
+	fprintf(stderr, "zmesh-agent: eth0, %s\n", bound ? "reconnecting" : "automatic wired discovery");
 	while (!stopping) {
 		struct pollfd fd = { .fd = netdev.l2_fd, .events = POLLIN };
 		uint64_t now = zmesh_mono_ms();
-		if (pairing) {
+		/* A controller that never completes enrollment must not block discovery. */
+		if (pairing || (!bound && candidate_until && now >= candidate_until)) {
 			pairing = 0;
 			if (!bound) {
 				init_agent();
 				memcpy(agent.al_mac, netdev.local_mac, 6);
-				pair_until = now + 120000;
+				candidate_until = 0;
 			} else {
 				agent.config_due = true;
 				agent.config_due_ms = now;
 			}
 			next_discovery = next_search = next_stats = next_status = 0;
-			fprintf(stderr, "zmesh-agent: %s\n", bound ? "resync requested" : "pairing for 120s");
-		}
-		if (!bound && pair_until && now >= pair_until) {
-			pair_until = 0;
-			init_agent();
-			memcpy(agent.al_mac, netdev.local_mac, 6);
-			fprintf(stderr, "zmesh-agent: pairing window closed\n");
+			fprintf(stderr, "zmesh-agent: %s\n", bound ? "resync requested" : "restarting discovery");
 		}
 		if (zmesh_agent_net_check_reopen_l2(&netdev, &agent)) {
 			fd.fd = netdev.l2_fd;
@@ -271,9 +267,9 @@ int main(int argc, char **argv)
 			zmesh_agent_refresh_telemetry(&agent);
 			if (bound)
 				sync_and_notify_sta_assoc(&agent, &netdev, true);
-			next_stats = now + (bound || pair_until ? 1000 : 10000);
+			next_stats = now + (bound || agent.controller_pinned ? 1000 : 10000);
 		}
-		if (netdev.l2_active && (bound || pair_until)) {
+		if (netdev.l2_active) {
 			bool search = now >= next_search && zmesh_agent_search_due(&agent, now);
 			if (now >= next_discovery || search) {
 				broadcast_onboarding_burst(&agent, &netdev, search);
